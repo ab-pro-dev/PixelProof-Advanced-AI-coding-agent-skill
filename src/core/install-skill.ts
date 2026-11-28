@@ -20,10 +20,19 @@ export interface InstallSkillOptions {
 
 export type InstallStatus = "installed" | "updated" | "already_installed" | "failed";
 
+export type UninstallStatus = "uninstalled" | "not_installed" | "failed";
+
 export interface InstallResult {
   agent: string;
   targetPath: string;
   status: InstallStatus;
+  message: string;
+}
+
+export interface UninstallResult {
+  agent: string;
+  targetPath: string;
+  status: UninstallStatus;
   message: string;
 }
 
@@ -318,6 +327,180 @@ export function installSkill(options: InstallSkillOptions = {}): InstallResult[]
   }
   if (agent === "codex") {
     results.push(installForAgentsMarkdown("AGENTS.md", "codex", projectDir));
+  }
+
+  return results;
+}
+
+function removeFileAndEmptyParents(
+  agent: string,
+  targetFile: string,
+  pruneDepth: number
+): UninstallResult {
+  try {
+    if (!fs.existsSync(targetFile)) {
+      return {
+        agent,
+        targetPath: targetFile,
+        status: "not_installed",
+        message: `PixelProof skill is not installed at: ${targetFile}`,
+      };
+    }
+    fs.unlinkSync(targetFile);
+    let dir = path.dirname(targetFile);
+    for (let i = 0; i < pruneDepth; i++) {
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+        fs.rmdirSync(dir);
+        dir = path.dirname(dir);
+      } else {
+        break;
+      }
+    }
+    return {
+      agent,
+      targetPath: targetFile,
+      status: "uninstalled",
+      message: `Removed PixelProof skill from: ${targetFile}`,
+    };
+  } catch (err: any) {
+    return {
+      agent,
+      targetPath: targetFile,
+      status: "failed",
+      message: `Failed to uninstall for ${agent}: ${err.message}`,
+    };
+  }
+}
+
+function removeMarkdownSectionSkill(
+  agent: string,
+  targetFile: string,
+  defaultHeader: string,
+  pruneEmptyDir = false
+): UninstallResult {
+  try {
+    if (!fs.existsSync(targetFile)) {
+      return {
+        agent,
+        targetPath: targetFile,
+        status: "not_installed",
+        message: `No PixelProof instructions found at: ${targetFile}`,
+      };
+    }
+    const existing = fs.readFileSync(targetFile, "utf8");
+    if (!existing.includes("PixelProof Visual Verification")) {
+      return {
+        agent,
+        targetPath: targetFile,
+        status: "not_installed",
+        message: `No PixelProof instructions found in: ${targetFile}`,
+      };
+    }
+
+    const stripped = existing
+      .replace(/\n*## PixelProof Visual Verification Workflow[\s\S]*?(?=\n## |\s*$)/g, "")
+      .trim();
+
+    if (stripped.length === 0 || stripped === defaultHeader.trim()) {
+      fs.unlinkSync(targetFile);
+      if (pruneEmptyDir) {
+        const parent = path.dirname(targetFile);
+        if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) {
+          fs.rmdirSync(parent);
+        }
+      }
+      return {
+        agent,
+        targetPath: targetFile,
+        status: "uninstalled",
+        message: `Removed PixelProof instructions and deleted empty file: ${targetFile}`,
+      };
+    }
+
+    fs.writeFileSync(targetFile, `${stripped}\n`, "utf8");
+    return {
+      agent,
+      targetPath: targetFile,
+      status: "uninstalled",
+      message: `Removed PixelProof instructions section from: ${targetFile}`,
+    };
+  } catch (err: any) {
+    return {
+      agent,
+      targetPath: targetFile,
+      status: "failed",
+      message: `Failed to uninstall for ${agent}: ${err.message}`,
+    };
+  }
+}
+
+export function uninstallForAntigravity(
+  isGlobal = true,
+  projectDir = process.cwd()
+): UninstallResult {
+  const targetDir = isGlobal
+    ? path.join(os.homedir(), ".gemini", "config", "skills", "pixelproof")
+    : path.join(projectDir, ".gemini", "skills", "pixelproof");
+  const targetFile = path.join(targetDir, "SKILL.md");
+  return removeFileAndEmptyParents("antigravity", targetFile, isGlobal ? 1 : 3);
+}
+
+export function uninstallForClaude(projectDir = process.cwd()): UninstallResult {
+  return removeMarkdownSectionSkill(
+    "claude",
+    path.join(projectDir, "CLAUDE.md"),
+    "# CLAUDE.md"
+  );
+}
+
+export function uninstallForCursor(projectDir = process.cwd()): UninstallResult {
+  const targetFile = path.join(projectDir, ".cursor", "rules", "pixelproof.mdc");
+  return removeFileAndEmptyParents("cursor", targetFile, 2);
+}
+
+export function uninstallForCopilot(projectDir = process.cwd()): UninstallResult {
+  return removeMarkdownSectionSkill(
+    "copilot",
+    path.join(projectDir, ".github", "copilot-instructions.md"),
+    "# Copilot Instructions",
+    true
+  );
+}
+
+export function uninstallForAgentsMarkdown(
+  fileName: string,
+  agentName: string,
+  projectDir = process.cwd()
+): UninstallResult {
+  return removeMarkdownSectionSkill(
+    agentName,
+    path.join(projectDir, fileName),
+    `# ${fileName}`
+  );
+}
+
+export function uninstallSkill(options: InstallSkillOptions = {}): UninstallResult[] {
+  const agent = options.agent ?? "all";
+  const projectDir = options.projectDir ?? process.cwd();
+  const isGlobal = options.global ?? true;
+
+  const results: UninstallResult[] = [];
+
+  if (agent === "antigravity" || agent === "all") {
+    results.push(uninstallForAntigravity(isGlobal, projectDir));
+  }
+  if (agent === "claude" || agent === "all") {
+    results.push(uninstallForClaude(projectDir));
+  }
+  if (agent === "cursor" || agent === "all") {
+    results.push(uninstallForCursor(projectDir));
+  }
+  if (agent === "copilot" || agent === "all") {
+    results.push(uninstallForCopilot(projectDir));
+  }
+  if (agent === "opencode" || agent === "codex" || agent === "all") {
+    const label = agent === "all" ? "opencode/codex" : agent;
+    results.push(uninstallForAgentsMarkdown("AGENTS.md", label, projectDir));
   }
 
   return results;

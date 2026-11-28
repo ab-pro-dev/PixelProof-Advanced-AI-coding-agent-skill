@@ -210,6 +210,28 @@ describe("TypeScript CLI (pixelproof)", () => {
     assert.match(captureHelp.stdout, /--base-url/);
   });
 
+  test("--version and -v exit 0 with package version and uninstall-skill --help works", async () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf-8"));
+
+    const vLong = await runCli(["--version"]);
+    assert.strictEqual(vLong.code, 0);
+    assert.strictEqual(vLong.stdout.trim(), `pixelproof-ui v${pkg.version}`);
+
+    const vShort = await runCli(["-v"]);
+    assert.strictEqual(vShort.code, 0);
+    assert.strictEqual(vShort.stdout.trim(), `pixelproof-ui v${pkg.version}`);
+
+    const vJson = await runCli(["--version", "--json"]);
+    assert.strictEqual(vJson.code, 0);
+    const parsed = JSON.parse(vJson.stdout);
+    assert.strictEqual(parsed.name, "pixelproof-ui");
+    assert.strictEqual(parsed.version, pkg.version);
+
+    const uninstallHelp = await runCli(["uninstall-skill", "--help"]);
+    assert.strictEqual(uninstallHelp.code, 0);
+    assert.match(uninstallHelp.stdout, /Usage:\s+pixelproof uninstall-skill/);
+  });
+
   test("existing output without --overwrite exits 1 and preserves original file", async () => {
     const fixtureDir = path.join(tmpDir, "fixture_no_overwrite");
     fs.mkdirSync(fixtureDir, { recursive: true });

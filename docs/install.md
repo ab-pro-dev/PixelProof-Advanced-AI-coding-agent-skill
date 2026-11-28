@@ -83,9 +83,33 @@ pip install -e ".[dev]"
 
 ## 4. Verification
 
-After completing the installation steps, verify your runtime environment and dependencies:
+After completing the installation steps, verify the installed CLI version, path, and runtime dependencies:
 
-run `pixelproof doctor`
+```bash
+pixelproof --version
+which pixelproof
+pixelproof doctor
+```
 
 > [!NOTE]
 > Run Python tests with `.venv/bin/python -m pytest`, because a user-level `pytest` on PATH can shadow the venv one.
+
+---
+
+## 5. Uninstallation
+
+To remove PixelProof completely:
+
+```bash
+# 1. Remove AI agent skills (Antigravity, Claude, Cursor, Copilot, OpenCode, Codex)
+pixelproof uninstall-skill
+
+# 2. Remove global npm package (if installed globally)
+npm uninstall -g pixelproof-ui
+
+# 3. Optional: remove Playwright browser binaries if unused by other apps
+npx playwright uninstall
+
+# 4. If cloned from source, remove the cloned directory and .venv
+rm -rf /path/to/PixelProof
+```

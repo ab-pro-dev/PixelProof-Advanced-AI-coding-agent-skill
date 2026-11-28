@@ -6,8 +6,16 @@ import test, { describe, beforeEach, afterEach } from "node:test";
 import {
   installForAntigravity,
   installForClaude,
+  installForCopilot,
+  installForAgentsMarkdown,
   installForCursor,
   installSkill,
+  uninstallForAntigravity,
+  uninstallForClaude,
+  uninstallForCopilot,
+  uninstallForAgentsMarkdown,
+  uninstallForCursor,
+  uninstallSkill,
 } from "../src/core/install-skill.js";
 
 describe("install-skill tool", () => {
@@ -72,5 +80,51 @@ describe("install-skill tool", () => {
     const claudeContent = fs.readFileSync(path.join(tmpDir, "CLAUDE.md"), "utf8");
     const occurrences = (claudeContent.match(/PixelProof Visual Verification/g) || []).length;
     assert.strictEqual(occurrences, 1);
+  });
+
+  test("uninstallForClaude removes empty CLAUDE.md and preserves custom user content", () => {
+    installForClaude(tmpDir);
+    const claudePath = path.join(tmpDir, "CLAUDE.md");
+    assert.ok(fs.existsSync(claudePath));
+
+    const delRes = uninstallForClaude(tmpDir);
+    assert.strictEqual(delRes.status, "uninstalled");
+    assert.strictEqual(fs.existsSync(claudePath), false);
+
+    // Existing custom CLAUDE.md preserves user sections
+    fs.writeFileSync(claudePath, "# My Project\n\nCustom instructions.\n", "utf8");
+    installForClaude(tmpDir);
+    assert.match(fs.readFileSync(claudePath, "utf8"), /PixelProof Visual Verification/);
+
+    const stripRes = uninstallForClaude(tmpDir);
+    assert.strictEqual(stripRes.status, "uninstalled");
+    assert.ok(fs.existsSync(claudePath));
+    const remaining = fs.readFileSync(claudePath, "utf8");
+    assert.match(remaining, /Custom instructions\./);
+    assert.doesNotMatch(remaining, /PixelProof Visual Verification/);
+  });
+
+  test("uninstallSkill removes Cursor, Copilot, AGENTS.md, and local Antigravity files cleanly", () => {
+    installSkill({ agent: "all", projectDir: tmpDir, global: false });
+    installForCopilot(tmpDir);
+    installForAgentsMarkdown("AGENTS.md", "codex", tmpDir);
+
+    const results = uninstallSkill({ agent: "all", projectDir: tmpDir, global: false });
+    assert.ok(results.every((r) => r.status === "uninstalled"));
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, ".gemini")), false);
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, ".cursor")), false);
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, "CLAUDE.md")), false);
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, ".github")), false);
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, "AGENTS.md")), false);
+
+    // Second run reports not_installed safely
+    const secondRun = uninstallSkill({ agent: "all", projectDir: tmpDir, global: false });
+    assert.ok(secondRun.every((r) => r.status === "not_installed"));
+
+    // Explicit helper calls behave consistently
+    assert.strictEqual(uninstallForAntigravity(false, tmpDir).status, "not_installed");
+    assert.strictEqual(uninstallForCursor(tmpDir).status, "not_installed");
+    assert.strictEqual(uninstallForCopilot(tmpDir).status, "not_installed");
+    assert.strictEqual(uninstallForAgentsMarkdown("AGENTS.md", "codex", tmpDir).status, "not_installed");
   });
 });

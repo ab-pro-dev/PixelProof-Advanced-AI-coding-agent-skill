@@ -13,6 +13,9 @@
  *   Environment variables and secrets are never logged.
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { initProject } from "../core/init.js";
 import { loadConfig } from "../core/config.js";
 import { parseArgs } from "node:util";
@@ -20,8 +23,31 @@ import { captureFromManifest } from "../browser/capture-manifest.js";
 import type { WaitUntilStrategy } from "../browser/capture.js";
 import { checkEnvironment, formatHumanReport } from "../core/check-environment.js";
 import { makeError } from "../core/hints.js";
-import { installSkill, type SupportedAgent } from "../core/install-skill.js";
+import { installSkill, uninstallSkill, type SupportedAgent } from "../core/install-skill.js";
 import { runPythonCli } from "../core/manifest.js";
+
+const __cliFilename = fileURLToPath(import.meta.url);
+const __cliDirname = path.dirname(__cliFilename);
+
+function getPackageVersion(): string {
+  const candidates = [
+    path.resolve(__cliDirname, "../../..", "package.json"),
+    path.resolve(process.cwd(), "package.json"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const pkg = JSON.parse(fs.readFileSync(candidate, "utf8"));
+        if (typeof pkg.version === "string") {
+          return pkg.version;
+        }
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return "unknown";
+}
 
 let config: ReturnType<typeof loadConfig>;
 
@@ -53,10 +79,12 @@ Available Commands:
   doctor     Check runtime environment, dependencies, and browser capabilities
 
 Setup:
-    install-skill  Install agent skill for Antigravity, Claude, Cursor, Copilot
+    install-skill    Install agent skill for Antigravity, Claude, Cursor, Copilot
+    uninstall-skill  Remove installed agent skill instructions from AI assistants
 
 Options:
   --config <path>    Configuration JSON (default: config/default.json, else built-in defaults)
+  --version, -v      Show installed PixelProof version
   --help, -h Show help for pixelproof
 
 Use 'pixelproof <command> --help' for more information about a command.
@@ -827,6 +855,7 @@ function runInstallSkill(args: string[]): void {
       help: { type: "boolean", short: "h" },
     },
     strict: false,
+    allowNegative: true,
     allowPositionals: true,
   });
 
@@ -835,6 +864,49 @@ function runInstallSkill(args: string[]): void {
   }
 
   const results = installSkill({
+    agent: values.agent as SupportedAgent,
+    projectDir: typeof values.dir === "string" ? values.dir : undefined,
+    global: typeof values.global === "boolean" ? values.global : true,
+  });
+
+  console.log(JSON.stringify({ status: "completed", results }, null, 2));
+  process.exit(0);
+}
+
+function printUninstallSkillHelp(): void {
+  console.log(`Remove PixelProof agent skill instructions from AI coding agents.
+
+Usage:
+  pixelproof uninstall-skill [options]
+
+Options:
+  --agent <agent>    Target agent: antigravity, claude, cursor, copilot, opencode, codex, all (default: all)
+  --dir <path>       Target project directory (default: current directory)
+  --no-global        Target project-local .gemini/skills/pixelproof instead of ~/.gemini/config/skills/pixelproof
+  --help, -h         Show help for uninstall-skill command
+`);
+  process.exit(0);
+}
+
+function runUninstallSkill(args: string[]): void {
+  const { values } = parseArgs({
+    args,
+    options: {
+      agent: { type: "string", default: "all" },
+      dir: { type: "string" },
+      global: { type: "boolean", default: true },
+      help: { type: "boolean", short: "h" },
+    },
+    strict: false,
+    allowNegative: true,
+    allowPositionals: true,
+  });
+
+  if (values.help) {
+    printUninstallSkillHelp();
+  }
+
+  const results = uninstallSkill({
     agent: values.agent as SupportedAgent,
     projectDir: typeof values.dir === "string" ? values.dir : undefined,
     global: typeof values.global === "boolean" ? values.global : true,
@@ -875,6 +947,16 @@ async function main(): Promise<void> {
 
   if (firstArg === "--help" || firstArg === "-h") {
     printRootHelp();
+  }
+
+  if (firstArg === "--version" || firstArg === "-v" || firstArg === "version") {
+    const version = getPackageVersion();
+    if (rawArgs.includes("--json")) {
+      console.log(JSON.stringify({ name: "pixelproof-ui", version }, null, 2));
+    } else {
+      console.log(`pixelproof-ui v${version}`);
+    }
+    process.exit(0);
   }
 
   if (firstArg === "init") {
@@ -924,6 +1006,11 @@ async function main(): Promise<void> {
 
   if (firstArg === "install-skill" || firstArg === "setup") {
     runInstallSkill(rawArgs.slice(1));
+    return;
+  }
+
+  if (firstArg === "uninstall-skill") {
+    runUninstallSkill(rawArgs.slice(1));
     return;
   }
 

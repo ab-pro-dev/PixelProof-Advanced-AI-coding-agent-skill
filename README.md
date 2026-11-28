@@ -44,9 +44,18 @@ PixelProof is published on npm as [`pixelproof-ui`](https://www.npmjs.com/packag
 npm install -g pixelproof-ui
 ```
 
-### 2. Verify Your Environment
+### 2. Verify Installation & Version
 
-PixelProof uses Node.js (>= 20) for orchestration and Python (>= 3.12) with Playwright for deterministic image comparison. Run the built-in diagnostic doctor:
+Check that `pixelproof` is installed on your `PATH` and view the installed version:
+
+```bash
+pixelproof --version
+# or check npm global packages / binary path:
+npm list -g pixelproof-ui
+which pixelproof          # macOS / Linux (use 'where pixelproof' on Windows)
+```
+
+PixelProof uses Node.js (>= 20) for orchestration and Python (>= 3.12) with Playwright for deterministic image comparison. Run the built-in diagnostic doctor to verify all dependencies:
 
 ```bash
 pixelproof doctor
@@ -56,7 +65,7 @@ pixelproof doctor
 
 ---
 
-## Install Agent Skill across AI Assistants
+## Install & Uninstall Agent Skill across AI Assistants
 
 PixelProof includes a one-command skill installer that configures workflow rules and activation instructions across all major AI coding platforms:
 
@@ -73,7 +82,57 @@ pixelproof install-skill --agent opencode      # Generates AGENTS.md
 pixelproof install-skill --agent codex         # Generates AGENTS.md
 ```
 
-The installer is **idempotent**: re-running it verifies your configuration and reports `already_installed` without creating duplicate entries.
+The installer is **idempotent**: re-running it verifies your configuration and reports `already_installed` without creating duplicate entries. To cleanly strip PixelProof skill instructions later, run `pixelproof uninstall-skill`.
+
+---
+
+## Uninstall / Remove PixelProof Completely
+
+Follow these steps to completely remove PixelProof from your system and projects:
+
+### 1. Remove AI Agent Skill Files
+
+Run the built-in uninstaller inside any project where you installed the skill (this removes dedicated skill files and strips only the PixelProof section from shared files like `CLAUDE.md` without deleting your own instructions):
+
+```bash
+pixelproof uninstall-skill
+# Or target a specific agent / project directory:
+pixelproof uninstall-skill --agent antigravity
+pixelproof uninstall-skill --dir /path/to/your-project --no-global
+```
+
+Manual cleanup paths (if you prefer deleting files yourself):
+- **Google Antigravity (global):** `~/.gemini/config/skills/pixelproof/` (or `<project>/.gemini/skills/pixelproof/` if installed locally)
+- **Claude Code:** Remove the `## PixelProof Visual Verification Workflow` section from `<project>/CLAUDE.md`
+- **Cursor:** `<project>/.cursor/rules/pixelproof.mdc`
+- **GitHub Copilot:** Remove the PixelProof section from `<project>/.github/copilot-instructions.md`
+- **OpenCode / Codex:** Remove the PixelProof section from `<project>/AGENTS.md`
+
+### 2. Uninstall the Global CLI Package
+
+```bash
+npm uninstall -g pixelproof-ui
+```
+
+### 3. Remove Optional Caches & Cloned Source (If Applicable)
+
+- **Playwright Chromium browser cache** *(only if no other tool on your machine uses Playwright)*:
+  ```bash
+  npx playwright uninstall
+  ```
+- **Cloned repository & Python `.venv`** *(only if you installed manually from source)*:
+  ```bash
+  rm -rf /path/to/PixelProof
+  ```
+
+### 4. Confirm Complete Removal
+
+Verify that the CLI binary and global npm package are gone:
+
+```bash
+pixelproof --version        # Should output: command not found
+npm list -g pixelproof-ui   # Should output: (empty)
+```
 
 ---
 
@@ -98,9 +157,11 @@ All commands support `--help` for full argument details.
 
 | Command | Purpose |
 | :--- | :--- |
+| `pixelproof --version` | Print installed `pixelproof-ui` version (`-v`, optional `--json`) |
 | `pixelproof init` | Scaffold starter `references.json`, folder structure, and config |
 | `pixelproof doctor` | Inspect Node, Python, Pillow, NumPy, and Playwright Chromium readiness |
 | `pixelproof install-skill` | Configure AI agent rules (Antigravity, Claude Code, Cursor, Copilot, OpenCode, Codex) |
+| `pixelproof uninstall-skill` | Cleanly remove PixelProof skill files and workflow snippets from AI agents |
 | `pixelproof validate` | Validate `references.json` schema, viewports, and image readability |
 | `pixelproof inspect` | Read-only inspection of target frontend stack, package manager, and routes |
 | `pixelproof capture` | Deterministic Playwright multi-route screenshot capture |
