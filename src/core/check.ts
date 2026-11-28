@@ -9,7 +9,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { captureFromManifest } from "../browser/capture-manifest.js";
 import type { WaitUntilStrategy } from "../browser/capture.js";
+import { discoverProject, resolveEffectiveBaseUrl } from "./discover.js";
 import { makeError } from "./hints.js";
+import { listReferenceImages } from "./init.js";
 import { runPythonCli } from "./manifest.js";
 
 export interface CheckOptions {
@@ -90,6 +92,68 @@ function buildRunSummary(
   };
 }
 
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+function readPngDimensionsQuick(absPath: string): { width: number; height: number } | null {
+  try {
+    const fd = fs.openSync(absPath, "r");
+    try {
+      const buf = Buffer.alloc(24);
+      const bytesRead = fs.readSync(fd, buf, 0, 24, 0);
+      if (bytesRead < 24 || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+        return null;
+      }
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function syncStarterManifestIfNeeded(
+  manifestPath: string,
+  pythonCommand?: string
+): Promise<boolean> {
+  if (path.basename(manifestPath) !== "references.json") {
+    return false;
+  }
+  const projectDir = path.dirname(manifestPath);
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const refs = manifest?.references;
+    if (!Array.isArray(refs) || refs.length !== 1) return false;
+    const starter = refs[0];
+    const isStarterPlaceholder =
+      starter?.id === "home-desktop" &&
+      starter?.image === "references/home-desktop.png" &&
+      starter?.captureType === "viewport" &&
+      starter?.viewport?.width === 1280 &&
+      starter?.viewport?.height === 720;
+    if (!isStarterPlaceholder) return false;
+
+    const images = listReferenceImages(projectDir);
+    if (images.length === 0) return false;
+
+    if (images.length === 1 && images[0] === "references/home-desktop.png") {
+      const dims = readPngDimensionsQuick(path.join(projectDir, "references", "home-desktop.png"));
+      if (dims && dims.width === 1280 && dims.height === 720) {
+        return false;
+      }
+    }
+
+    const synced = await discoverProject({
+      dir: projectDir,
+      overwrite: true,
+      pythonCommand,
+    });
+    return synced.exitCode === 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
   exitCode: number;
   result: any;
@@ -112,10 +176,16 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
     };
   }
 
+  // 0. Auto-sync starter references.json if owner dropped real screenshot(s) into references/ after init
+  const autoDiscovered = await syncStarterManifestIfNeeded(manifestPath, options.pythonCommand);
+
+  // 0.5. Auto-detect live localhost dev server port when default port isn't open
+  const resolvedBase = await resolveEffectiveBaseUrl(manifestPath, options.baseUrl);
+
   // 1. Capture live screenshots from localhost (overwrite final/ per loop)
   const captureRes = await captureFromManifest({
     manifestPath,
-    baseUrl: options.baseUrl,
+    baseUrl: resolvedBase.baseUrl,
     outputDir,
     overwrite: true,
     readySelector: options.readySelector,
@@ -233,6 +303,9 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
     exitCode: overallOk ? 0 : 1,
     result: {
       status: overallOk ? "checked" : "partial",
+      baseUrl: resolvedBase.baseUrl,
+      baseUrlSource: resolvedBase.source,
+      ...(autoDiscovered ? { autoDiscovered: true } : {}),
       iteration: iterateRes.iteration,
       iterationsRemaining: iterateRes.iterationsRemaining,
       overLimit: iterateRes.overLimit ?? false,

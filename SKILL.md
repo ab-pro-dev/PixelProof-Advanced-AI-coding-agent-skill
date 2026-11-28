@@ -35,7 +35,9 @@ Do not activate PixelProof for backend-only tasks, non-visual refactorings, or p
 ## 3. The Mandatory Workflow
 
 Follow the §5 execution workflow in order:
-- **Step 01: Register the references** — BUILT (`pixelproof init`, `pixelproof discover`, `pixelproof slice`, `pixelproof validate`): Run `pixelproof init [paths...]` to create `references/`, import screenshots, auto-detect sizes/routes/`fullPage`, slice tall screenshots into `.pixelproof/slices/`, and generate `references.json`.
+- **Step 01: Register the references** — BUILT (`pixelproof init`, `pixelproof discover`, `pixelproof slice`, `pixelproof validate`):
+  - **1-Step Path Import:** Run `pixelproof init <path1> [path2...]` to create `references/`, copy screenshots cleanly, auto-detect dimensions/routes/`fullPage`, slice tall screenshots into `.pixelproof/slices/`, and generate `references.json`.
+  - **Init + Drop Sync (or 1-Message Chat Start):** If the user ran `pixelproof init` first and dropped images into `references/` afterward (or attached images directly in chat), run `pixelproof discover --overwrite` (or let `pixelproof check` auto-sync starter placeholders) so `references.json` and `.pixelproof/slices/` stay synced automatically.
 - **Step 02: Inspect the project** — BUILT (`pixelproof inspect`); token/route extractors (NOT BUILT YET).
 - **Step 03: Analyze the visual design** — BUILT (`pixelproof analyze`): Run `pixelproof analyze --manifest references.json --markdown` to extract exact background/palette hex colors and layout section bands before writing `design-spec.md`.
 - **Step 04: Implement the pages** — Agent step editing code; template scaffolders (NOT BUILT YET).

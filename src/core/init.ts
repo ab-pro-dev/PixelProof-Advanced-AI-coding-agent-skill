@@ -105,13 +105,14 @@ export function importReferenceImages(
   }
 }
 
-export function hasReferenceImages(directory = "."): boolean {
+export function listReferenceImages(directory = "."): string[] {
   const dir = path.resolve(directory);
   const refsDir = path.join(dir, "references");
+  const found: string[] = [];
   try {
     const stat = fs.lstatSync(refsDir);
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
-      return false;
+      return [];
     }
     const queue = [refsDir];
     while (queue.length > 0) {
@@ -122,14 +123,18 @@ export function hasReferenceImages(directory = "."): boolean {
         if (entry.isDirectory()) {
           queue.push(full);
         } else if (entry.isFile() && IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-          return true;
+          found.push(path.relative(dir, full).split(path.sep).join("/"));
         }
       }
     }
   } catch {
-    return false;
+    return [];
   }
-  return false;
+  return found.sort();
+}
+
+export function hasReferenceImages(directory = "."): boolean {
+  return listReferenceImages(directory).length > 0;
 }
 
 export function ensureConfigFile(directory = ".", overwrite = false) {

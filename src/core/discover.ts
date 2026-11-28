@@ -11,7 +11,8 @@ import * as path from "node:path";
 import { makeError } from "./hints.js";
 import { runPythonCli } from "./manifest.js";
 
-const COMMON_DEV_PORTS = [5173, 3000, 4321, 8080, 4173, 8000];
+const COMMON_DEV_PORTS = [5173, 3000, 4321, 8080, 4173, 8000, 4200];
+const STANDARD_DEV_PORT_SET = new Set(COMMON_DEV_PORTS);
 
 export interface DiscoverOptions {
   dir?: string;
@@ -62,15 +63,70 @@ function inferFrameworkPort(projectDir: string): number | null {
   return null;
 }
 
-export async function inferProjectBaseUrl(
-  projectDir: string
-): Promise<{ baseUrl: string; source: "active_port" | "framework_hint" | "default" }> {
+export async function findActiveLocalhostUrl(): Promise<string | null> {
   const probes = await Promise.all(
     COMMON_DEV_PORTS.map(async (port) => ({ port, open: await isPortListening(port) }))
   );
   const active = probes.find((p) => p.open);
-  if (active) {
-    return { baseUrl: `http://127.0.0.1:${active.port}`, source: "active_port" };
+  return active ? `http://127.0.0.1:${active.port}` : null;
+}
+
+export async function resolveEffectiveBaseUrl(
+  manifestPath: string,
+  explicitBaseUrl?: string
+): Promise<{
+  baseUrl?: string;
+  source: "flag" | "manifest" | "active_port" | "missing";
+}> {
+  if (typeof explicitBaseUrl === "string" && explicitBaseUrl.trim().length > 0) {
+    return { baseUrl: explicitBaseUrl.trim(), source: "flag" };
+  }
+
+  let configured: string | undefined;
+  try {
+    const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (typeof raw?.project?.baseUrl === "string" && raw.project.baseUrl.trim().length > 0) {
+      configured = raw.project.baseUrl.trim();
+    }
+  } catch {
+    return { baseUrl: undefined, source: "missing" };
+  }
+
+  if (!configured) {
+    const active = await findActiveLocalhostUrl();
+    return active
+      ? { baseUrl: active, source: "active_port" }
+      : { baseUrl: undefined, source: "missing" };
+  }
+
+  try {
+    const parsed = new URL(configured);
+    const isLocalHost =
+      parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1";
+    const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : NaN;
+    if (isLocalHost && STANDARD_DEV_PORT_SET.has(portNum)) {
+      const host = parsed.hostname === "::1" ? "127.0.0.1" : parsed.hostname;
+      if (await isPortListening(portNum, host)) {
+        return { baseUrl: configured, source: "manifest" };
+      }
+      const active = await findActiveLocalhostUrl();
+      if (active) {
+        return { baseUrl: active, source: "active_port" };
+      }
+    }
+  } catch {
+    // Keep non-URL values untouched for downstream validation errors
+  }
+
+  return { baseUrl: configured, source: "manifest" };
+}
+
+export async function inferProjectBaseUrl(
+  projectDir: string
+): Promise<{ baseUrl: string; source: "active_port" | "framework_hint" | "default" }> {
+  const activeUrl = await findActiveLocalhostUrl();
+  if (activeUrl) {
+    return { baseUrl: activeUrl, source: "active_port" };
   }
 
   const hintPort = inferFrameworkPort(projectDir);

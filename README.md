@@ -1,6 +1,6 @@
 # PixelProof UI
 
-> **Status: v0.2.1** — Open-source deterministic visual verification toolkit and AI coding-agent skill for multi-page UI reconstruction.
+> **Status: v0.2.2** — Open-source deterministic visual verification toolkit and AI coding-agent skill for multi-page UI reconstruction.
 
 [![npm version](https://img.shields.io/npm/v/pixelproof-ui.svg)](https://www.npmjs.com/package/pixelproof-ui)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -85,7 +85,12 @@ pixelproof install-skill --agent opencode      # AGENTS.md + .agents/skills/ & w
 pixelproof install-skill --agent codex         # AGENTS.md + .agents/skills/ & workflows
 ```
 
-Once installed, type `/pixelproof init`, `/pixelproof verify`, or `/pixelproof` directly in Antigravity, Claude Code, or Cursor. The installer is **idempotent**: re-running it verifies your configuration and reports `already_installed` without creating duplicate entries. To cleanly strip PixelProof skill files and slash commands later, run `pixelproof uninstall-skill`.
+Once installed, type `/pixelproof init`, `/pixelproof verify`, or `/pixelproof` directly in Antigravity, Claude Code, or Cursor:
+- **Direct import:** `/pixelproof init /path/to/screenshot.png` imports screenshots, builds `references.json`, and slices tall pages automatically.
+- **2-step drop:** `/pixelproof init` creates `references/`, then drop screenshots into `references/` and run `/pixelproof` (`pixelproof check` auto-syncs starter placeholders and auto-detects live localhost dev ports like `5173`, `3000`, `4321`, `8080`, `4173`, `8000`, `4200`).
+- **1-message start:** Attach/paste a screenshot in chat with `/pixelproof build this UI` and the agent handles `init`, analysis, slicing, build, and verification for you.
+
+The installer is **idempotent**: re-running it verifies your configuration and reports `already_installed` without creating duplicate entries. To cleanly strip PixelProof skill files and slash commands later, run `pixelproof uninstall-skill`.
 
 ---
 

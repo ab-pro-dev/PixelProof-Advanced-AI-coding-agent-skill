@@ -41,9 +41,10 @@ describe("pixelproof check unified workflow", () => {
   let closedPort: number;
 
   before(async () => {
-    server = http.createServer((_, res) => {
+    server = http.createServer((req, res) => {
+      const heightCss = req.url === "/pricing" ? "height:2200px;" : "";
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(`<!DOCTYPE html><html><body style="margin:0;background:${currentColor};"></body></html>`);
+      res.end(`<!DOCTYPE html><html><body style="margin:0;${heightCss}background:${currentColor};"></body></html>`);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const addr = server.address();
@@ -146,6 +147,41 @@ describe("pixelproof check unified workflow", () => {
     assert.equal(res.doc.status, "failed");
     assert.equal(res.doc.error.code, "navigation_failed");
     assert.equal(fs.existsSync(path.join(outDir, "state", "iterations.json")), false);
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("auto-syncs empty init starter manifest when screenshot dropped in references/ later", async () => {
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "pixelproof-check-autosync-"));
+    const initRes = await runCli(["init", "--dir", dir]);
+    assert.equal(initRes.code, 0);
+
+    // Owner drops a tall full-page screenshot into references/ AFTER running /pixelproof init
+    const pricingPng = path.join(dir, "references", "pricing.png");
+    const py = `from PIL import Image; Image.new('RGB', (400, 2200), 'blue').save(${JSON.stringify(pricingPng)})`;
+    assert.equal(spawnSync("python", ["-c", py]).status, 0);
+
+    currentColor = "blue";
+    const manifestPath = path.join(dir, "references.json");
+    const outDir = path.join(dir, ".pixelproof");
+    const checkRes = await runCli([
+      "check",
+      "--manifest",
+      manifestPath,
+      "--base-url",
+      baseUrl,
+      "--out",
+      outDir,
+    ]);
+    assert.equal(checkRes.code, 0);
+    assert.equal(checkRes.doc.autoDiscovered, true);
+    assert.equal(checkRes.doc.baseUrlSource, "flag");
+    assert.equal(checkRes.doc.references[0].id, "pricing");
+
+    const updatedManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    assert.equal(updatedManifest.references[0].captureType, "fullPage");
+    assert.equal(updatedManifest.references[0].image, "references/pricing.png");
+    assert.ok(fs.existsSync(path.join(outDir, "slices", "pricing-slice-01.png")));
 
     fs.rmSync(dir, { recursive: true, force: true });
   });

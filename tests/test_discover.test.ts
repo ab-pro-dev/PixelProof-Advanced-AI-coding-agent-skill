@@ -5,7 +5,7 @@ import * as http from "node:http";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import test, { describe } from "node:test";
-import { discoverProject, inferProjectBaseUrl } from "../src/core/discover.js";
+import { discoverProject, inferProjectBaseUrl, resolveEffectiveBaseUrl } from "../src/core/discover.js";
 
 const cli = path.resolve("dist/src/cli/index.js");
 const root = process.cwd();
@@ -126,5 +126,76 @@ describe("pixelproof discover & smart init", () => {
 
     fs.rmSync(srcDir, { recursive: true, force: true });
     fs.rmSync(projDir, { recursive: true, force: true });
+  });
+
+  test("resolveEffectiveBaseUrl keeps explicit custom ports untouched and switches stale default ports to live dev server", async () => {
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "pixelproof-resolve-port-"));
+    const manifestPath = path.join(dir, "references.json");
+
+    // 1. Custom non-standard closed port must stay untouched (flag/manifest behavior)
+    fs.writeFileSync(
+      manifestPath,
+      JSON.stringify({ version: 1, project: { baseUrl: "http://127.0.0.1:49991" }, references: [] })
+    );
+    const customRes = await resolveEffectiveBaseUrl(manifestPath);
+    assert.equal(customRes.baseUrl, "http://127.0.0.1:49991");
+    assert.equal(customRes.source, "manifest");
+
+    // 2. Explicit --base-url flag always wins
+    const flagRes = await resolveEffectiveBaseUrl(manifestPath, "http://127.0.0.1:45555");
+    assert.equal(flagRes.baseUrl, "http://127.0.0.1:45555");
+    assert.equal(flagRes.source, "flag");
+
+    // 3. Find a free standard dev port + another closed standard dev port to verify live fallback
+    const candidates = [4173, 4321, 8000, 4200, 8080, 5173, 3000];
+    let liveSrv: http.Server | null = null;
+    let livePort: number | null = null;
+    let closedStdPort: number | null = null;
+    for (const p of candidates) {
+      if (livePort === null) {
+        const srv = http.createServer((_, r) => r.end("ok"));
+        const bound = await new Promise<boolean>((resolve) => {
+          srv.once("error", () => resolve(false));
+          srv.listen(p, "127.0.0.1", () => resolve(true));
+        });
+        if (bound) {
+          liveSrv = srv;
+          livePort = p;
+          continue;
+        }
+      }
+      if (closedStdPort === null) {
+        // Test whether port is closed by trying bind then immediately closing
+        const probe = http.createServer();
+        const isFree = await new Promise<boolean>((resolve) => {
+          probe.once("error", () => resolve(false));
+          probe.listen(p, "127.0.0.1", () => probe.close(() => resolve(true)));
+        });
+        if (isFree) closedStdPort = p;
+      }
+      if (livePort !== null && closedStdPort !== null) break;
+    }
+
+    if (liveSrv && livePort !== null && closedStdPort !== null) {
+      try {
+        fs.writeFileSync(
+          manifestPath,
+          JSON.stringify({
+            version: 1,
+            project: { baseUrl: `http://127.0.0.1:${closedStdPort}` },
+            references: [],
+          })
+        );
+        const resolved = await resolveEffectiveBaseUrl(manifestPath);
+        assert.equal(resolved.source, "active_port");
+        assert.ok(resolved.baseUrl?.startsWith("http://127.0.0.1:"));
+      } finally {
+        await new Promise<void>((resolve) => liveSrv!.close(() => resolve()));
+      }
+    } else if (liveSrv) {
+      await new Promise<void>((resolve) => liveSrv.close(() => resolve()));
+    }
+
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
