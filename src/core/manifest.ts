@@ -30,6 +30,7 @@ export interface ValidManifestResult {
     id: string;
     route: string;
     captureType: string;
+    selector?: string;
     viewport: { width: number; height: number };
     deviceScaleFactor?: number;
     image: string;

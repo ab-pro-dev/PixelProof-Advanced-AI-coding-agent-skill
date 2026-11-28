@@ -33,7 +33,7 @@ describe("install-skill tool", () => {
     }
   });
 
-  test("installForClaude creates CLAUDE.md with workflow snippet", () => {
+  test("installForClaude creates CLAUDE.md and .claude/commands slash commands", () => {
     const res = installForClaude(tmpDir);
     assert.strictEqual(res.status, "installed");
     assert.ok(fs.existsSync(res.targetPath));
@@ -41,9 +41,14 @@ describe("install-skill tool", () => {
     const content = fs.readFileSync(res.targetPath, "utf8");
     assert.match(content, /PixelProof Visual Verification/);
     assert.match(content, /pixelproof compare/);
+    assert.ok(fs.existsSync(path.join(tmpDir, ".claude", "commands", "pixelproof.md")));
+    assert.ok(fs.existsSync(path.join(tmpDir, ".claude", "commands", "pixelproof", "init.md")));
+    assert.ok(fs.existsSync(path.join(tmpDir, ".claude", "commands", "pixelproof", "verify.md")));
+    const cmdContent = fs.readFileSync(path.join(tmpDir, ".claude", "commands", "pixelproof.md"), "utf8");
+    assert.match(cmdContent, /\$ARGUMENTS/);
   });
 
-  test("installForCursor creates .cursor/rules/pixelproof.mdc", () => {
+  test("installForCursor creates .cursor/rules/pixelproof.mdc and .cursor/commands", () => {
     const res = installForCursor("# Fake Skill Content", tmpDir);
     assert.strictEqual(res.status, "installed");
     assert.ok(fs.existsSync(res.targetPath));
@@ -51,15 +56,22 @@ describe("install-skill tool", () => {
     const content = fs.readFileSync(res.targetPath, "utf8");
     assert.match(content, /description: PixelProof/);
     assert.match(content, /Fake Skill Content/);
+    assert.ok(fs.existsSync(path.join(tmpDir, ".cursor", "commands", "pixelproof.md")));
+    assert.ok(fs.existsSync(path.join(tmpDir, ".cursor", "commands", "pixelproof-init.md")));
+    assert.ok(fs.existsSync(path.join(tmpDir, ".cursor", "commands", "pixelproof-verify.md")));
   });
 
-  test("installForAntigravity in local mode creates .gemini/skills/pixelproof/SKILL.md", () => {
+  test("installForAntigravity in local mode creates .gemini and .agents skills & workflows", () => {
     const res = installForAntigravity("# Antigravity Skill", false, tmpDir);
     assert.strictEqual(res.status, "installed");
     assert.ok(fs.existsSync(res.targetPath));
 
     const content = fs.readFileSync(res.targetPath, "utf8");
     assert.match(content, /Antigravity Skill/);
+    assert.ok(fs.existsSync(path.join(tmpDir, ".agents", "skills", "pixelproof", "SKILL.md")));
+    assert.ok(fs.existsSync(path.join(tmpDir, ".agents", "workflows", "pixelproof.md")));
+    assert.ok(fs.existsSync(path.join(tmpDir, ".agents", "workflows", "pixelproof-init.md")));
+    assert.ok(fs.existsSync(path.join(tmpDir, ".agents", "workflows", "pixelproof-verify.md")));
   });
 
   test("installSkill installs for all specified agents", () => {
@@ -112,6 +124,8 @@ describe("install-skill tool", () => {
     const results = uninstallSkill({ agent: "all", projectDir: tmpDir, global: false });
     assert.ok(results.every((r) => r.status === "uninstalled"));
     assert.strictEqual(fs.existsSync(path.join(tmpDir, ".gemini")), false);
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, ".agents")), false);
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, ".claude")), false);
     assert.strictEqual(fs.existsSync(path.join(tmpDir, ".cursor")), false);
     assert.strictEqual(fs.existsSync(path.join(tmpDir, "CLAUDE.md")), false);
     assert.strictEqual(fs.existsSync(path.join(tmpDir, ".github")), false);

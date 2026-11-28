@@ -1,6 +1,6 @@
 # PixelProof UI
 
-> **Status: v0.1.0 (preview)** — Open-source deterministic visual verification toolkit and AI coding-agent skill for multi-page UI reconstruction.
+> **Status: v0.2.0** — Open-source deterministic visual verification toolkit and AI coding-agent skill for multi-page UI reconstruction.
 
 [![npm version](https://img.shields.io/npm/v/pixelproof-ui.svg)](https://www.npmjs.com/package/pixelproof-ui)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -67,22 +67,25 @@ pixelproof doctor
 
 ## Install & Uninstall Agent Skill across AI Assistants
 
-PixelProof includes a one-command skill installer that configures workflow rules and activation instructions across all major AI coding platforms:
+PixelProof includes a one-command skill & slash-command installer that configures workflow rules, skills, and `/pixelproof` commands across all major AI coding platforms:
 
 ```bash
-# Install skill for all supported agents
-pixelproof install-skill
+# Install skills & slash commands for all supported agents (add --mcp to also register MCP server)
+pixelproof install-skill --mcp
+
+# Install strictly inside a project directory (without touching user home)
+pixelproof install-skill --no-global --dir /path/to/your-project
 
 # Or target a specific assistant
-pixelproof install-skill --agent antigravity   # Global ~/.gemini/config/skills/pixelproof/SKILL.md
-pixelproof install-skill --agent claude        # Configures project CLAUDE.md
-pixelproof install-skill --agent cursor        # Generates .cursor/rules/pixelproof.mdc
-pixelproof install-skill --agent copilot       # Generates .github/copilot-instructions.md
-pixelproof install-skill --agent opencode      # Generates AGENTS.md
-pixelproof install-skill --agent codex         # Generates AGENTS.md
+pixelproof install-skill --agent antigravity   # ~/.gemini/config/skills/ + ~/.agents/skills/ & workflows (/pixelproof)
+pixelproof install-skill --agent claude        # CLAUDE.md + /pixelproof, /pixelproof:init, /pixelproof:verify commands
+pixelproof install-skill --agent cursor        # .cursor/rules/pixelproof.mdc + /pixelproof slash commands
+pixelproof install-skill --agent copilot       # .github/copilot-instructions.md
+pixelproof install-skill --agent opencode      # AGENTS.md + .agents/skills/ & workflows
+pixelproof install-skill --agent codex         # AGENTS.md + .agents/skills/ & workflows
 ```
 
-The installer is **idempotent**: re-running it verifies your configuration and reports `already_installed` without creating duplicate entries. To cleanly strip PixelProof skill instructions later, run `pixelproof uninstall-skill`.
+Once installed, type `/pixelproof init`, `/pixelproof verify`, or `/pixelproof` directly in Antigravity, Claude Code, or Cursor. The installer is **idempotent**: re-running it verifies your configuration and reports `already_installed` without creating duplicate entries. To cleanly strip PixelProof skill files and slash commands later, run `pixelproof uninstall-skill`.
 
 ---
 
@@ -102,11 +105,11 @@ pixelproof uninstall-skill --dir /path/to/your-project --no-global
 ```
 
 Manual cleanup paths (if you prefer deleting files yourself):
-- **Google Antigravity (global):** `~/.gemini/config/skills/pixelproof/` (or `<project>/.gemini/skills/pixelproof/` if installed locally)
-- **Claude Code:** Remove the `## PixelProof Visual Verification Workflow` section from `<project>/CLAUDE.md`
-- **Cursor:** `<project>/.cursor/rules/pixelproof.mdc`
+- **Google Antigravity / Universal `.agents/`:** `~/.gemini/config/skills/pixelproof/`, `~/.agents/skills/pixelproof/`, and `~/.agents/workflows/pixelproof*.md` (or `.gemini/` + `.agents/` inside `<project>` if installed with `--no-global`)
+- **Claude Code:** Remove the `## PixelProof Visual Verification Workflow` section from `<project>/CLAUDE.md` and delete `pixelproof*` under `~/.claude/commands/` (or `<project>/.claude/commands/`)
+- **Cursor:** `<project>/.cursor/rules/pixelproof.mdc` and `pixelproof*.md` under `~/.cursor/commands/` (or `<project>/.cursor/commands/`)
 - **GitHub Copilot:** Remove the PixelProof section from `<project>/.github/copilot-instructions.md`
-- **OpenCode / Codex:** Remove the PixelProof section from `<project>/AGENTS.md`
+- **OpenCode / Codex:** Remove the PixelProof section from `<project>/AGENTS.md` and `.agents/` files above
 
 ### 2. Uninstall the Global CLI Package
 
@@ -158,7 +161,11 @@ All commands support `--help` for full argument details.
 | Command | Purpose |
 | :--- | :--- |
 | `pixelproof --version` | Print installed `pixelproof-ui` version (`-v`, optional `--json`) |
-| `pixelproof init` | Scaffold starter `references.json`, folder structure, and config |
+| `pixelproof init` | Scaffold starter files, or auto-discover screenshots if `references/` has images |
+| `pixelproof discover` | Scan `references/` screenshots, detect dimensions & localhost port, write `references.json` |
+| `pixelproof analyze` | Extract exact dominant hex palette, theme polarity, and layout section bands |
+| `pixelproof check` | Run capture + region comparison + progress evaluation in one single call |
+| `pixelproof mcp` | Run stdio MCP server returning inline diff PNGs & structured visual metrics (`install-skill --mcp`) |
 | `pixelproof doctor` | Inspect Node, Python, Pillow, NumPy, and Playwright Chromium readiness |
 | `pixelproof install-skill` | Configure AI agent rules (Antigravity, Claude Code, Cursor, Copilot, OpenCode, Codex) |
 | `pixelproof uninstall-skill` | Cleanly remove PixelProof skill files and workflow snippets from AI agents |

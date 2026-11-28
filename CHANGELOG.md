@@ -2,6 +2,16 @@
 
 All notable changes to PixelProof are documented in this file.
 
+## v0.2.0
+
+Major agent usability and verification efficiency release:
+- **Native Slash Commands & Universal `.agents/` Discovery:** `install-skill` and `uninstall-skill` now register `/pixelproof`, `/pixelproof init`, `/pixelproof verify` commands across Antigravity (`.agents/`), Claude Code (`.claude/commands/`), Cursor (`.cursor/commands/`), OpenCode, and Codex.
+- **Built-in Reference Auto-Discovery (`pixelproof discover`):** Scans `references/` for screenshots, detects dimensions & `@2x` scaling, infers routes and active localhost ports, and writes valid `references.json` (also wired automatically into `pixelproof init` when images exist).
+- **Unified Single-Call Verification (`pixelproof check`):** Combines capture, `iterate --regions`, progress evaluation, top defect bounding boxes, and `run_summary.json` into one CLI call.
+- **Design Token Extraction (`pixelproof analyze`):** Deterministically extracts background color, light/dark polarity, dominant hex swatches, layout bands, and starter `design-spec.md` Markdown.
+- **`fullPage` & `selector` Capture + `--tolerance` / `--ssim`:** Added `captureType: "fullPage" | "selector"`, anti-aliasing channel tolerance (`0–255`), and pure-NumPy Structural Similarity Index (`--ssim`).
+- **Zero-Dependency MCP Server (`pixelproof mcp` & `install-skill --mcp`):** Exposes all tools natively over stdio JSON-RPC 2.0 and attaches diff PNGs directly as inline MCP images.
+
 ## v0.1.0 (preview)
 
 Initial preview release of PixelProof: portable AI coding-agent skill and deterministic visual verification toolkit.

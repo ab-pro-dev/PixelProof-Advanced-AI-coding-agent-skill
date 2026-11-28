@@ -93,9 +93,61 @@ def load_image(
         raise ImageLoadError(f"Unreadable image file {path}: {e}", code="unreadable") from e
 
 
+def _box_mean_2d(arr: np.ndarray, k: int) -> np.ndarray:
+    """Compute exact k x k valid sliding window mean using 2D integral image in float64."""
+    h, w = arr.shape
+    padded = np.zeros((h + 1, w + 1), dtype=np.float64)
+    padded[1:, 1:] = np.cumsum(np.cumsum(arr, axis=0), axis=1)
+    window_sum = padded[k:, k:] - padded[:-k, k:] - padded[k:, :-k] + padded[:-k, :-k]
+    return window_sum / float(k * k)
+
+
+def compute_ssim(ref_arr: np.ndarray, act_arr: np.ndarray, window_size: int = 8) -> float:
+    """Compute deterministic luminance SSIM in [-1.0, 1.0] using pure NumPy."""
+    if ref_arr.shape != act_arr.shape:
+        raise ValueError(f"Array shapes must match: {ref_arr.shape} vs {act_arr.shape}")
+
+    if np.array_equal(ref_arr, act_arr):
+        return 1.0
+
+    weights = np.array([0.299, 0.587, 0.114], dtype=np.float64)
+    x = np.tensordot(ref_arr.astype(np.float64), weights, axes=([-1], [0]))
+    y = np.tensordot(act_arr.astype(np.float64), weights, axes=([-1], [0]))
+
+    c1 = (0.01 * 255.0) ** 2
+    c2 = (0.03 * 255.0) ** 2
+
+    h, w = x.shape
+    if h < window_size or w < window_size:
+        ux = float(np.mean(x))
+        uy = float(np.mean(y))
+        vx = float(np.var(x))
+        vy = float(np.var(y))
+        vxy = float(np.mean((x - ux) * (y - uy)))
+        num = (2.0 * ux * uy + c1) * (2.0 * vxy + c2)
+        den = (ux * ux + uy * uy + c1) * (vx + vy + c2)
+        return float(max(-1.0, min(1.0, num / den))) if den != 0 else 1.0
+
+    ux = _box_mean_2d(x, window_size)
+    uy = _box_mean_2d(y, window_size)
+    uxx = _box_mean_2d(x * x, window_size)
+    uyy = _box_mean_2d(y * y, window_size)
+    uxy = _box_mean_2d(x * y, window_size)
+
+    vx = np.maximum(0.0, uxx - ux * ux)
+    vy = np.maximum(0.0, uyy - uy * uy)
+    vxy = uxy - ux * uy
+
+    num = (2.0 * ux * uy + c1) * (2.0 * vxy + c2)
+    den = (ux * ux + uy * uy + c1) * (vx + vy + c2)
+    ssim_map = np.where(den != 0.0, num / den, 1.0)
+    return float(max(-1.0, min(1.0, float(np.mean(ssim_map)))))
+
+
 def compare_images(
     reference_path: Union[str, os.PathLike],
     actual_path: Union[str, os.PathLike],
+    ssim: bool = False,
 ) -> dict:
     """Compare reference and actual images using Mean Absolute Error (MAE).
 
@@ -160,10 +212,13 @@ def compare_images(
     # Compute MAE over all channel values in float64 to avoid uint8 wraparound
     diff = np.abs(ref_arr.astype(np.float64) - act_arr.astype(np.float64))
     mae = float(np.mean(diff))
+    metrics: dict[str, float] = {"mae": mae}
+    if ssim:
+        metrics["ssim"] = compute_ssim(ref_arr, act_arr)
 
     return {
         "status": "compared",
         "referenceSize": ref_size_dict,
         "actualSize": act_size_dict,
-        "metrics": {"mae": mae},
+        "metrics": metrics,
     }

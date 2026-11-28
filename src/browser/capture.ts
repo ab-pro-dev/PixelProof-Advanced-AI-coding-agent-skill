@@ -30,6 +30,7 @@ import { chromium, type Browser } from "playwright";
 import { makeError } from "../core/hints.js";
 
 export type WaitUntilStrategy = "load" | "domcontentloaded" | "networkidle";
+export type CaptureType = "viewport" | "fullPage" | "selector";
 export type ColorScheme = "light" | "dark" | "no-preference";
 export type ReducedMotion = "reduce" | "no-preference";
 
@@ -70,6 +71,8 @@ export interface CaptureOptions {
   url: string;
   outputPath: string;
   viewport: Viewport;
+  captureType?: CaptureType; // default "viewport"
+  captureSelector?: string; // CSS selector when captureType === "selector"
   deviceScaleFactor?: number; // default 1
   timeoutMs?: number; // default 30000
   allowExternal?: boolean; // default false (AGENT PROPOSAL)
@@ -114,6 +117,7 @@ export interface CaptureFailure {
       | "write_failed"
       | "output_exists"
       | "readiness_timeout"
+      | "selector_not_found"
       | "invalid_option";
     message: string;
     hint?: string;
@@ -319,18 +323,49 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
     const readyEndTime = performance.now();
     const readyAfterMs = Math.round(readyEndTime - navEndTime);
 
-    // 7. Capture viewport-only screenshot with deterministic options
+    // 7. Capture screenshot (viewport, fullPage, or selector) with deterministic options
     const elapsedBeforeShot = performance.now() - startTime;
     const shotRemainingMs = Math.max(1, timeoutMs - elapsedBeforeShot);
+    const captureType: CaptureType = options.captureType ?? "viewport";
 
     try {
-      await page.screenshot({
-        path: resolvedOutPath,
-        fullPage: false,
-        timeout: shotRemainingMs,
-        animations: disableAnimations ? "disabled" : "allow",
-        caret: disableAnimations ? "hide" : "initial",
-      });
+      if (captureType === "selector") {
+        const targetSel = options.captureSelector?.trim();
+        if (!targetSel) {
+          return {
+            status: "failed",
+            error: makeError("invalid_option", "captureSelector is required when captureType is 'selector'."),
+            url: options.url,
+          };
+        }
+        const locator = page.locator(targetSel).first();
+        try {
+          await locator.waitFor({ state: "visible", timeout: shotRemainingMs });
+        } catch (selErr: any) {
+          return {
+            status: "failed",
+            error: makeError(
+              "selector_not_found",
+              `Selector '${targetSel}' did not become visible: ${selErr?.message ?? String(selErr)}`
+            ),
+            url: options.url,
+          };
+        }
+        await locator.screenshot({
+          path: resolvedOutPath,
+          timeout: shotRemainingMs,
+          animations: disableAnimations ? "disabled" : "allow",
+          caret: disableAnimations ? "hide" : "initial",
+        });
+      } else {
+        await page.screenshot({
+          path: resolvedOutPath,
+          fullPage: captureType === "fullPage",
+          timeout: shotRemainingMs,
+          animations: disableAnimations ? "disabled" : "allow",
+          caret: disableAnimations ? "hide" : "initial",
+        });
+      }
     } catch (shotErr: any) {
       const isTimeout =
         shotErr?.name === "TimeoutError" ||

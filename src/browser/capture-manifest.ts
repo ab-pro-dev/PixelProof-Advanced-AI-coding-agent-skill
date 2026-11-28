@@ -171,6 +171,8 @@ export async function captureFromManifest(
       url: targetUrl,
       outputPath: outPath,
       viewport: ref.viewport,
+      captureType: (ref.captureType as "viewport" | "fullPage" | "selector") ?? "viewport",
+      captureSelector: ref.selector,
       deviceScaleFactor: dsf,
       overwrite: options.overwrite,
       readySelector: options.readySelector,

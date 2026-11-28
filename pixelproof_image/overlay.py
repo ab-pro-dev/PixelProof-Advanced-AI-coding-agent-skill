@@ -144,6 +144,7 @@ def make_diff(
     actual_path: Union[str, os.PathLike],
     output_path: Union[str, os.PathLike],
     overwrite: bool = False,
+    tolerance: int = 0,
 ) -> dict:
     """Generate a difference image highlighting pixel mismatches.
 
@@ -170,8 +171,12 @@ def make_diff(
 
     assert ref_arr is not None and act_arr is not None and size is not None
 
-    # Detect pixels differing in any channel (R, G, or B)
-    diff_mask = np.any(ref_arr != act_arr, axis=-1)
+    # Detect pixels differing in any channel beyond tolerance (0 = exact)
+    if tolerance > 0:
+        max_delta = np.max(np.abs(ref_arr.astype(np.int16) - act_arr.astype(np.int16)), axis=-1)
+        diff_mask = max_delta > tolerance
+    else:
+        diff_mask = np.any(ref_arr != act_arr, axis=-1)
     differing_pixels = int(np.sum(diff_mask))
 
     # Dim identical pixels to 25% brightness of reference

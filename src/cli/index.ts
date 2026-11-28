@@ -16,7 +16,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { initProject } from "../core/init.js";
+import { initProject, hasReferenceImages, ensureConfigFile } from "../core/init.js";
+import { discoverProject } from "../core/discover.js";
+import { runCheckWorkflow } from "../core/check.js";
 import { loadConfig } from "../core/config.js";
 import { parseArgs } from "node:util";
 import { captureFromManifest } from "../browser/capture-manifest.js";
@@ -25,6 +27,7 @@ import { checkEnvironment, formatHumanReport } from "../core/check-environment.j
 import { makeError } from "../core/hints.js";
 import { installSkill, uninstallSkill, type SupportedAgent } from "../core/install-skill.js";
 import { runPythonCli } from "../core/manifest.js";
+import { runMcpServer } from "../mcp/server.js";
 
 const __cliFilename = fileURLToPath(import.meta.url);
 const __cliDirname = path.dirname(__cliFilename);
@@ -79,6 +82,10 @@ Available Commands:
   doctor     Check runtime environment, dependencies, and browser capabilities
 
 Setup:
+    discover         Auto-scan references/ screenshots and generate references.json
+    analyze          Extract palette colors, theme, and section bands from reference images
+    check            Single-call capture + compare --regions + progress check
+    mcp              Run stdio Model Context Protocol (MCP) server for AI agents
     install-skill    Install agent skill for Antigravity, Claude, Cursor, Copilot
     uninstall-skill  Remove installed agent skill instructions from AI assistants
 
@@ -143,6 +150,8 @@ Options:
   --regions           Include region-based comparison measurements
   --grid <RxC>        Grid dimensions for regions (default: 4x4)
   --weights <path>    Path to JSON file containing regionWeights object
+  --tolerance <n>     Max RGB channel tolerance per pixel (0-255, default: 0)
+  --ssim              Include Structural Similarity Index (SSIM) in metrics
   --overwrite         Overwrite existing comparison artifacts
   --python <cmd>      Python executable command or path (default: python)
   --help, -h          Show help for compare command
@@ -362,6 +371,8 @@ const COMPARE_OPTIONS = {
   regions: { type: "boolean" },
   grid: { type: "string" },
   weights: { type: "string" },
+  tolerance: { type: "string" },
+  ssim: { type: "boolean" },
   python: { type: "string" },
 } as const;
 
@@ -376,6 +387,8 @@ async function runCompare(args: string[]): Promise<void> {
     regions?: boolean;
     grid?: string;
     weights?: string;
+    tolerance?: string;
+    ssim?: boolean;
     python?: string;
   };
   let positionals: string[];
@@ -436,6 +449,12 @@ async function runCompare(args: string[]): Promise<void> {
   }
   if (values.weights) {
     cliArgs.push("--weights", values.weights);
+  }
+  if (values.tolerance !== undefined) {
+    cliArgs.push("--tolerance", values.tolerance);
+  }
+  if (values.ssim) {
+    cliArgs.push("--ssim");
   }
 
   const res = await runPythonCli(cliArgs, {
@@ -524,6 +543,9 @@ const ITERATE_OPTIONS = {
   "actual-dir": { type: "string" },
   out: { type: "string" },
   overwrite: { type: "boolean" },
+  regions: { type: "boolean" },
+  tolerance: { type: "string" },
+  ssim: { type: "boolean" },
   python: { type: "string" },
 } as const;
 
@@ -535,6 +557,9 @@ async function runIterate(args: string[]): Promise<void> {
     "max-iterations"?: string;
     out?: string;
     overwrite?: boolean;
+    regions?: boolean;
+    tolerance?: string;
+    ssim?: boolean;
     python?: string;
   };
   let positionals: string[];
@@ -583,6 +608,15 @@ async function runIterate(args: string[]): Promise<void> {
   ];
   if (values.overwrite) {
     cliArgs.push("--overwrite");
+  }
+  if (values.regions) {
+    cliArgs.push("--regions");
+  }
+  if (values.tolerance !== undefined) {
+    cliArgs.push("--tolerance", values.tolerance);
+  }
+  if (values.ssim) {
+    cliArgs.push("--ssim");
   }
 
   const res = await runPythonCli(cliArgs, {
@@ -811,27 +845,316 @@ function positiveFlag(value: string | undefined, fallback: number): number {
   return n;
 }
 
-function runInit(args: string[]): void {
+async function runInit(args: string[]): Promise<void> {
   let parsed;
   try {
     parsed = parseArgs({ args, options: {
-      dir: { type: "string" }, overwrite: { type: "boolean" },
+      dir: { type: "string" },
+      "base-url": { type: "string" },
+      overwrite: { type: "boolean" },
+      python: { type: "string" },
       help: { type: "boolean", short: "h" },
     }, strict: true, allowPositionals: false });
   } catch (err: any) {
     printUsageError(err.message);
   }
   if (parsed.values.help) {
-    console.log("Usage: pixelproof init [--dir DIR] [--overwrite]\nCreates starter files in DIR (default: cwd). Add references/home-desktop.png before validating.");
+    console.log("Usage: pixelproof init [--dir DIR] [--base-url URL] [--overwrite] [--python CMD]\nAuto-discovers screenshots if references/ contains images; otherwise creates starter files in DIR.");
     process.exit(0);
   }
+
+  const targetDir = parsed.values.dir ?? ".";
+  if (hasReferenceImages(targetDir)) {
+    const configRes = ensureConfigFile(targetDir, Boolean(parsed.values.overwrite));
+    if (configRes.status === "failed") {
+      console.log(JSON.stringify(configRes, null, 2));
+      process.exit(1);
+    }
+    const { exitCode, result } = await discoverProject({
+      dir: targetDir,
+      baseUrl: parsed.values["base-url"],
+      overwrite: Boolean(parsed.values.overwrite),
+      pythonCommand: parsed.values.python,
+    });
+    if (result.status === "discovered") {
+      const createdFiles = ["references.json"];
+      if (configRes.status === "created") createdFiles.push("pixelproof.config.json");
+      console.log(JSON.stringify({
+        status: "created",
+        mode: "auto_discovered",
+        directory: path.resolve(targetDir),
+        createdFiles,
+        referenceCount: result.referenceCount,
+        baseUrlSource: result.baseUrlSource,
+        manifest: result.manifest,
+      }, null, 2));
+      process.exit(0);
+    }
+    console.log(JSON.stringify(result, null, 2));
+    process.exit(exitCode || 1);
+  }
+
   const result = initProject(parsed.values.dir, parsed.values.overwrite);
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.status === "created" ? 0 : 1);
 }
 
+function printDiscoverHelp(): void {
+  console.log(`Scan reference screenshots and automatically generate references.json.
+
+Usage:
+  pixelproof discover [options]
+
+Options:
+  --dir <path>             Target project directory (default: current directory)
+  --references-dir <path>  Directory containing reference screenshots (default: <dir>/references)
+  --base-url <url>         Override detected localhost baseUrl
+  --out <path>             Output manifest path (default: <dir>/references.json)
+  --overwrite              Overwrite existing references.json
+  --dry-run                Output discovered manifest without writing files
+  --python <cmd>           Python executable command or path (default: python)
+  --help, -h               Show help for discover command
+`);
+  process.exit(0);
+}
+
+async function runDiscover(args: string[]): Promise<void> {
+  let values: {
+    dir?: string;
+    "references-dir"?: string;
+    "base-url"?: string;
+    out?: string;
+    overwrite?: boolean;
+    "dry-run"?: boolean;
+    python?: string;
+    help?: boolean;
+  };
+  try {
+    const parsed = parseArgs({
+      args,
+      options: {
+        dir: { type: "string" },
+        "references-dir": { type: "string" },
+        "base-url": { type: "string" },
+        out: { type: "string" },
+        overwrite: { type: "boolean" },
+        "dry-run": { type: "boolean" },
+        python: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+    values = parsed.values;
+  } catch (err: any) {
+    printUsageError(err?.message ?? String(err));
+  }
+
+  if (values.help) {
+    printDiscoverHelp();
+  }
+
+  const { exitCode, result } = await discoverProject({
+    dir: values.dir,
+    referencesDir: values["references-dir"],
+    baseUrl: values["base-url"],
+    out: values.out,
+    overwrite: values.overwrite,
+    dryRun: values["dry-run"],
+    pythonCommand: values.python,
+  });
+
+  console.log(JSON.stringify(result, null, 2));
+  process.exit(exitCode);
+}
+
+function printCheckHelp(): void {
+  console.log(`Run one full verification pass (capture + iterate --regions + progress) in a single call.
+
+Usage:
+  pixelproof check [options]
+
+Options:
+  --manifest <path>            Reference manifest path (default: references.json)
+  --out <dir>                  Output directory for screenshots, diffs, and state (default: .pixelproof)
+  --base-url <url>             Override target localhost URL
+  --max-iterations <n>         Maximum iterations (default: config maxIterations, 5)
+  --stall-window <n>           Consecutive non-improving iterations before stall (default: 2)
+  --ready-selector <selector>  CSS selector to wait for before capture
+  --wait-until <strategy>      Navigation strategy: load, domcontentloaded, networkidle
+  --timeout-ms <n>             Capture timeout in milliseconds (default: config browser.timeoutMs, 30000)
+  --no-regions                 Disable top 4x4 region defect coordinates
+  --tolerance <n>              Max RGB channel tolerance per pixel (0-255, default: 0)
+  --ssim                       Include Structural Similarity Index (SSIM) in metrics
+  --python <cmd>               Python executable command or path (default: python)
+  --help, -h                   Show help for check command
+`);
+  process.exit(0);
+}
+
+async function runCheckCommand(args: string[]): Promise<void> {
+  let values: {
+    manifest?: string;
+    out?: string;
+    "base-url"?: string;
+    "max-iterations"?: string;
+    "stall-window"?: string;
+    "ready-selector"?: string;
+    "wait-until"?: string;
+    "timeout-ms"?: string;
+    regions?: boolean;
+    tolerance?: string;
+    ssim?: boolean;
+    python?: string;
+    help?: boolean;
+  };
+  try {
+    const parsed = parseArgs({
+      args,
+      options: {
+        manifest: { type: "string" },
+        out: { type: "string" },
+        "base-url": { type: "string" },
+        "max-iterations": { type: "string" },
+        "stall-window": { type: "string" },
+        "ready-selector": { type: "string" },
+        "wait-until": { type: "string" },
+        "timeout-ms": { type: "string" },
+        regions: { type: "boolean", default: true },
+        tolerance: { type: "string" },
+        ssim: { type: "boolean" },
+        python: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+      strict: true,
+      allowNegative: true,
+      allowPositionals: false,
+    });
+    values = parsed.values;
+  } catch (err: any) {
+    printUsageError(err?.message ?? String(err));
+  }
+
+  if (values.help) {
+    printCheckHelp();
+  }
+
+  if (values["wait-until"] && !VALID_WAIT_UNTIL.has(values["wait-until"])) {
+    printUsageError(
+      `Invalid --wait-until value: '${values["wait-until"]}'. Allowed values: load, domcontentloaded, networkidle.`
+    );
+  }
+
+  let toleranceVal = 0;
+  if (values.tolerance !== undefined) {
+    toleranceVal = Number(values.tolerance);
+    if (!Number.isInteger(toleranceVal) || toleranceVal < 0 || toleranceVal > 255) {
+      printUsageError(`Expected --tolerance integer in 0..255, got: ${values.tolerance}`);
+    }
+  }
+
+  const maxIterations = positiveFlag(values["max-iterations"], config.maxIterations);
+  const stallWindow = positiveFlag(values["stall-window"], 2);
+  const timeoutMs = positiveFlag(values["timeout-ms"], config.browser.timeoutMs);
+
+  const { exitCode, result } = await runCheckWorkflow({
+    manifestPath: values.manifest,
+    outputDir: values.out,
+    baseUrl: values["base-url"],
+    maxIterations,
+    stallWindow,
+    readySelector: values["ready-selector"],
+    waitUntil: (values["wait-until"] as WaitUntilStrategy | undefined) ?? config.browser.waitUntil,
+    timeoutMs,
+    regions: values.regions ?? true,
+    tolerance: toleranceVal,
+    ssim: Boolean(values.ssim),
+    pythonCommand: values.python,
+  });
+
+  console.log(JSON.stringify(result, null, 2));
+  process.exit(exitCode);
+}
+
+function printAnalyzeHelp(): void {
+  console.log(`Extract dominant palette colors, theme polarity, and horizontal section bands from reference screenshots.
+
+Usage:
+  pixelproof analyze (--image <path> | --manifest <path>) [--markdown] [options]
+
+Options:
+  --image <path>     Analyze a single reference screenshot
+  --manifest <path>  Analyze all references in a manifest JSON file
+  --markdown         Include a design-spec.md Markdown summary
+  --python <cmd>     Python executable command or path (default: python)
+  --help, -h         Show help for analyze command
+`);
+  process.exit(0);
+}
+
+async function runAnalyzeCommand(args: string[]): Promise<void> {
+  let values: {
+    image?: string;
+    manifest?: string;
+    markdown?: boolean;
+    python?: string;
+    help?: boolean;
+  };
+  try {
+    const parsed = parseArgs({
+      args,
+      options: {
+        image: { type: "string" },
+        manifest: { type: "string" },
+        markdown: { type: "boolean" },
+        python: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+    values = parsed.values;
+  } catch (err: any) {
+    printUsageError(err?.message ?? String(err));
+  }
+
+  if (values.help) {
+    printAnalyzeHelp();
+  }
+
+  if (!values.image && !values.manifest) {
+    printUsageError("Missing required flag: provide either --image <path> or --manifest <path>.");
+  }
+  if (values.image && values.manifest) {
+    printUsageError("Provide either --image or --manifest, not both.");
+  }
+
+  const cliArgs = ["analyze"];
+  if (values.manifest) {
+    cliArgs.push("--manifest", values.manifest);
+  } else if (values.image) {
+    cliArgs.push("--image", values.image);
+  }
+  if (values.markdown) {
+    cliArgs.push("--markdown");
+  }
+
+  const res = await runPythonCli(cliArgs, {
+    pythonCommand: values.python,
+    unavailableCode: "analyze_unavailable",
+  });
+
+  if (res.status === "failed") {
+    console.log(JSON.stringify({ status: "failed", error: res.error }, null, 2));
+    process.exit(1);
+  }
+
+  process.stdout.write(res.stdout);
+  process.exit(res.exitCode);
+}
+
 function printInstallSkillHelp(): void {
-  console.log(`Install PixelProof agent skill instructions for AI coding agents.
+  console.log(`Install PixelProof agent skill instructions and /pixelproof slash commands for AI coding agents.
 
 Usage:
   pixelproof install-skill [options]
@@ -839,7 +1162,9 @@ Usage:
 Options:
   --agent <agent>    Target agent: antigravity, claude, cursor, copilot, opencode, codex, all (default: all)
   --dir <path>       Target project directory (default: current directory)
-  --global           Install globally for current user (Antigravity default: ~/.gemini/config/skills/pixelproof)
+  --global           Install globally for current user (~/.gemini/config/skills, ~/.agents/, ~/.claude/commands, ~/.cursor/commands)
+  --no-global        Install strictly inside project directory (--dir) without modifying user home
+  --mcp              Also register PixelProof MCP server in agent MCP config files
   --help, -h         Show help for install-skill command
 `);
   process.exit(0);
@@ -852,6 +1177,7 @@ function runInstallSkill(args: string[]): void {
       agent: { type: "string", default: "all" },
       dir: { type: "string" },
       global: { type: "boolean", default: true },
+      mcp: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
     strict: false,
@@ -867,6 +1193,7 @@ function runInstallSkill(args: string[]): void {
     agent: values.agent as SupportedAgent,
     projectDir: typeof values.dir === "string" ? values.dir : undefined,
     global: typeof values.global === "boolean" ? values.global : true,
+    mcp: Boolean(values.mcp),
   });
 
   console.log(JSON.stringify({ status: "completed", results }, null, 2));
@@ -874,7 +1201,7 @@ function runInstallSkill(args: string[]): void {
 }
 
 function printUninstallSkillHelp(): void {
-  console.log(`Remove PixelProof agent skill instructions from AI coding agents.
+  console.log(`Remove PixelProof agent skill instructions and /pixelproof slash commands from AI coding agents.
 
 Usage:
   pixelproof uninstall-skill [options]
@@ -882,7 +1209,8 @@ Usage:
 Options:
   --agent <agent>    Target agent: antigravity, claude, cursor, copilot, opencode, codex, all (default: all)
   --dir <path>       Target project directory (default: current directory)
-  --no-global        Target project-local .gemini/skills/pixelproof instead of ~/.gemini/config/skills/pixelproof
+  --no-global        Target project-local paths under --dir instead of user home (~/.gemini, ~/.agents, ~/.claude, ~/.cursor)
+  --mcp              Also remove PixelProof MCP server entry from agent MCP config files
   --help, -h         Show help for uninstall-skill command
 `);
   process.exit(0);
@@ -895,6 +1223,7 @@ function runUninstallSkill(args: string[]): void {
       agent: { type: "string", default: "all" },
       dir: { type: "string" },
       global: { type: "boolean", default: true },
+      mcp: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
     strict: false,
@@ -910,6 +1239,7 @@ function runUninstallSkill(args: string[]): void {
     agent: values.agent as SupportedAgent,
     projectDir: typeof values.dir === "string" ? values.dir : undefined,
     global: typeof values.global === "boolean" ? values.global : true,
+    mcp: Boolean(values.mcp),
   });
 
   console.log(JSON.stringify({ status: "completed", results }, null, 2));
@@ -960,7 +1290,32 @@ async function main(): Promise<void> {
   }
 
   if (firstArg === "init") {
-    runInit(rawArgs.slice(1));
+    await runInit(rawArgs.slice(1));
+    return;
+  }
+
+  if (firstArg === "discover") {
+    await runDiscover(rawArgs.slice(1));
+    return;
+  }
+
+  if (firstArg === "check") {
+    await runCheckCommand(rawArgs.slice(1));
+    return;
+  }
+
+  if (firstArg === "analyze") {
+    await runAnalyzeCommand(rawArgs.slice(1));
+    return;
+  }
+
+  if (firstArg === "mcp") {
+    const mcpArgs = rawArgs.slice(1);
+    if (mcpArgs.includes("--help") || mcpArgs.includes("-h")) {
+      console.log(`Start the PixelProof stdio Model Context Protocol (MCP) server.\n\nUsage:\n  pixelproof mcp\n\nRegister automatically with:\n  pixelproof install-skill --mcp`);
+      process.exit(0);
+    }
+    await runMcpServer(getPackageVersion());
     return;
   }
 

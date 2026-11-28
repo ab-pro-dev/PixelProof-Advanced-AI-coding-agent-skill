@@ -240,23 +240,32 @@ def validate_manifest(manifest_path: Union[str, os.PathLike]) -> dict[str, Any]:
         else:
             has_valid_route = True
 
-        # captureType check (only "viewport" is accepted currently)
+        # captureType check ("viewport", "fullPage", or "selector")
         capture_type = ref.get("captureType")
         has_valid_capture_type = False
+        selector_val = ref.get("selector")
         if "captureType" not in ref:
             errors.append({
                 "code": "missing_field",
                 "path": f"{prefix}.captureType",
                 "message": "Field 'captureType' is required",
             })
-        elif capture_type != "viewport":
+        elif capture_type not in ("viewport", "fullPage", "selector"):
             errors.append({
                 "code": "invalid_capture_type",
                 "path": f"{prefix}.captureType",
-                "message": f"captureType must be 'viewport', got {capture_type!r}",
+                "message": f"captureType must be 'viewport', 'fullPage', or 'selector', got {capture_type!r}",
             })
         else:
             has_valid_capture_type = True
+            if capture_type == "selector":
+                if not isinstance(selector_val, str) or not selector_val.strip():
+                    errors.append({
+                        "code": "selector_missing",
+                        "path": f"{prefix}.selector",
+                        "message": "Field 'selector' must be a non-empty CSS selector string when captureType is 'selector'",
+                    })
+                    has_valid_capture_type = False
 
         # viewport check
         viewport = ref.get("viewport")
@@ -383,20 +392,32 @@ def validate_manifest(manifest_path: Union[str, os.PathLike]) -> dict[str, Any]:
                     _, img_size, _ = load_image(resolved_target)
                     resolved_img_path = resolved_target
 
-                    # Verify image dimensions against viewport * deviceScaleFactor
-                    if has_valid_viewport and has_valid_scale:
+                    # Verify image dimensions against captureType expectations
+                    if has_valid_viewport and has_valid_scale and has_valid_capture_type:
                         exp_w = round(valid_width * scale_factor)
                         exp_h = round(valid_height * scale_factor)
-                        if img_size.width != exp_w or img_size.height != exp_h:
-                            errors.append({
-                                "code": "image_size_mismatch",
-                                "path": f"{prefix}.image",
-                                "message": (
-                                    f"Image dimensions {img_size.width}x{img_size.height} do not match "
-                                    f"expected viewport size {exp_w}x{exp_h} "
-                                    f"(viewport: {valid_width}x{valid_height}, deviceScaleFactor: {scale_factor})"
-                                ),
-                            })
+                        if capture_type == "viewport":
+                            if img_size.width != exp_w or img_size.height != exp_h:
+                                errors.append({
+                                    "code": "image_size_mismatch",
+                                    "path": f"{prefix}.image",
+                                    "message": (
+                                        f"Image dimensions {img_size.width}x{img_size.height} do not match "
+                                        f"expected viewport size {exp_w}x{exp_h} "
+                                        f"(viewport: {valid_width}x{valid_height}, deviceScaleFactor: {scale_factor})"
+                                    ),
+                                })
+                        elif capture_type == "fullPage":
+                            if img_size.width != exp_w:
+                                errors.append({
+                                    "code": "image_size_mismatch",
+                                    "path": f"{prefix}.image",
+                                    "message": (
+                                        f"fullPage image width {img_size.width}px does not match "
+                                        f"expected viewport width {exp_w}px "
+                                        f"(viewport width: {valid_width}, deviceScaleFactor: {scale_factor})"
+                                    ),
+                                })
                 except ImageLoadError as e:
                     code = "image_missing" if e.code == "missing_file" else "image_unreadable"
                     errors.append({
@@ -429,7 +450,9 @@ def validate_manifest(manifest_path: Union[str, os.PathLike]) -> dict[str, Any]:
                 "height": valid_height,
             }
             norm_entry["deviceScaleFactor"] = ref.get("deviceScaleFactor", 1)
-            norm_entry["captureType"] = "viewport"
+            norm_entry["captureType"] = capture_type
+            if capture_type == "selector":
+                norm_entry["selector"] = selector_val.strip()
             normalized_references.append(norm_entry)
 
     if errors:

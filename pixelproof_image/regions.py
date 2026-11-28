@@ -63,6 +63,7 @@ def compute_regions(
     actual_array: np.ndarray,
     rows: int = 4,
     cols: int = 4,
+    tolerance: int = 0,
 ) -> list[dict[str, Any]]:
     """Compute region-based comparison metrics across a grid tiling the image.
 
@@ -130,7 +131,14 @@ def compute_regions(
             act_slice = actual_array[y : y + h, x : x + w]
 
             region_pixels = w * h
-            diff_mask = np.any(ref_slice != act_slice, axis=-1)
+            if tolerance > 0:
+                max_delta = np.max(
+                    np.abs(ref_slice.astype(np.int16) - act_slice.astype(np.int16)),
+                    axis=-1,
+                )
+                diff_mask = max_delta > tolerance
+            else:
+                diff_mask = np.any(ref_slice != act_slice, axis=-1)
             differing_count = int(np.sum(diff_mask))
 
             diff_ratio = float(differing_count / region_pixels)

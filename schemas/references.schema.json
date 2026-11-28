@@ -43,7 +43,11 @@
           },
           "captureType": {
             "type": "string",
-            "enum": ["viewport"]
+            "enum": ["viewport", "fullPage", "selector"]
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
           },
           "viewport": {
             "type": "object",
@@ -97,6 +101,12 @@
           "notes": {
             "type": "string"
           }
+        },
+        "if": {
+          "properties": { "captureType": { "const": "selector" } }
+        },
+        "then": {
+          "required": ["selector"]
         }
       }
     }

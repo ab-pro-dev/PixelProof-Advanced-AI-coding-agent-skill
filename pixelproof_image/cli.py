@@ -20,6 +20,8 @@ import json
 from pathlib import Path
 import sys
 
+from pixelproof_image.analyze import analyze_image, analyze_manifest, format_analysis_markdown
+from pixelproof_image.discover import discover_references
 from pixelproof_image.final_report import build_report, write_report
 from pixelproof_image.hints import make_error
 from pixelproof_image.inspect_project import inspect_project
@@ -85,6 +87,18 @@ def main(argv: list[str] | None = None) -> None:
         "--weights",
         default=None,
         help="Path to JSON file containing regionWeights object.",
+    )
+    compare_parser.add_argument(
+        "--tolerance",
+        type=int,
+        default=0,
+        help="Max RGB channel tolerance per pixel (0-255, default: 0).",
+    )
+    compare_parser.add_argument(
+        "--ssim",
+        action="store_true",
+        default=False,
+        help="Include pure-NumPy Structural Similarity Index (SSIM) in metrics.",
     )
 
     # 2. Validate subcommand
@@ -162,6 +176,24 @@ def main(argv: list[str] | None = None) -> None:
         default=False,
         help="Accepted for compatibility; comparison artifacts are always regenerated.",
     )
+    iterate_parser.add_argument(
+        "--regions",
+        action="store_true",
+        default=False,
+        help="Include top failing region coordinates and artifact paths in iteration output.",
+    )
+    iterate_parser.add_argument(
+        "--tolerance",
+        type=int,
+        default=0,
+        help="Max RGB channel tolerance per pixel (0-255, default: 0).",
+    )
+    iterate_parser.add_argument(
+        "--ssim",
+        action="store_true",
+        default=False,
+        help="Include SSIM in per-reference iteration metrics.",
+    )
 
     # 6. Progress subcommand
     progress_parser = subparsers.add_parser(
@@ -178,6 +210,64 @@ def main(argv: list[str] | None = None) -> None:
         default="2",
         dest="stall_window",
         help="Number of consecutive iterations required to detect a stall (default: 2).",
+    )
+
+    # 7. Discover subcommand
+    discover_parser = subparsers.add_parser(
+        "discover",
+        help="Scan a references directory for screenshot images and generate references.json.",
+    )
+    discover_parser.add_argument(
+        "--references-dir",
+        required=True,
+        dest="references_dir",
+        help="Directory containing reference screenshots.",
+    )
+    discover_parser.add_argument(
+        "--out",
+        required=True,
+        dest="out_manifest",
+        help="Output path for generated references.json manifest.",
+    )
+    discover_parser.add_argument(
+        "--base-url",
+        default="http://127.0.0.1:3000",
+        dest="base_url",
+        help="Project base URL (default: http://127.0.0.1:3000).",
+    )
+    discover_parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        default=False,
+        help="Overwrite existing references.json.",
+    )
+    discover_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        dest="dry_run",
+        help="Return discovered manifest JSON without writing files.",
+    )
+
+    # 8. Analyze subcommand
+    analyze_parser = subparsers.add_parser(
+        "analyze",
+        help="Extract dominant color palette, theme polarity, and horizontal section bands from references.",
+    )
+    analyze_group = analyze_parser.add_mutually_exclusive_group(required=True)
+    analyze_group.add_argument(
+        "--image",
+        help="Path to a single reference screenshot.",
+    )
+    analyze_group.add_argument(
+        "--manifest",
+        help="Path to references.json manifest.",
+    )
+    analyze_parser.add_argument(
+        "--markdown",
+        action="store_true",
+        default=False,
+        help="Include ready-to-paste Markdown design-spec summary in output.",
     )
 
     args = parser.parse_args(argv)
@@ -262,6 +352,8 @@ def main(argv: list[str] | None = None) -> None:
             regions=args.regions,
             grid=grid_arg,
             region_weights=region_weights_data,
+            tolerance=args.tolerance,
+            ssim=args.ssim,
         )
         sys.stdout.write(json.dumps(report, indent=2) + "\n")
         sys.exit(0 if report.get("status") == "compared" else 1)
@@ -355,7 +447,9 @@ def main(argv: list[str] | None = None) -> None:
                 actual_path=actual_path,
                 output_dir=out_dir,
                 overwrite=True,
-                regions=False,
+                regions=bool(args.regions),
+                tolerance=args.tolerance,
+                ssim=args.ssim,
             )
             run_results.append(res)
 
@@ -376,12 +470,40 @@ def main(argv: list[str] | None = None) -> None:
         for r in run_results:
             st = r.get("status")
             if st == "compared":
-                compact_refs.append({
+                entry: dict[str, Any] = {
                     "id": r["referenceId"],
                     "status": "compared",
                     "mae": r["metrics"]["mae"],
                     "differingPixels": r["differingPixels"],
-                })
+                }
+                if args.ssim and "ssim" in r["metrics"]:
+                    entry["ssim"] = r["metrics"]["ssim"]
+                if args.regions:
+                    entry["artifacts"] = r.get("artifacts", {})
+                    regions_doc = r.get("regions", {})
+                    items_by_idx = {
+                        item["index"]: item for item in regions_doc.get("items", [])
+                    }
+                    top_regions = []
+                    for rank_item in regions_doc.get("ranking", [])[:3]:
+                        reg = items_by_idx.get(rank_item["index"])
+                        if reg:
+                            top_regions.append({
+                                "rank": rank_item["rank"],
+                                "row": reg["row"],
+                                "col": reg["col"],
+                                "bounds": {
+                                    "x": reg["x"],
+                                    "y": reg["y"],
+                                    "width": reg["width"],
+                                    "height": reg["height"],
+                                },
+                                "differingPixels": reg["differingPixels"],
+                                "diffRatio": reg["diffRatio"],
+                                "score": rank_item["score"],
+                            })
+                    entry["topRegions"] = top_regions
+                compact_refs.append(entry)
             else:
                 failed_count += 1
                 err = r.get("error", {})
@@ -469,6 +591,24 @@ def main(argv: list[str] | None = None) -> None:
         eval_res = evaluate_progress(state_data, stall_window=stall_win)
         sys.stdout.write(json.dumps(eval_res, indent=2) + "\n")
         sys.exit(0)
+
+    if args.command == "discover":
+        res = discover_references(
+            references_dir=args.references_dir,
+            manifest_path=args.out_manifest,
+            base_url=args.base_url,
+            overwrite=args.overwrite,
+            dry_run=args.dry_run,
+        )
+        sys.stdout.write(json.dumps(res, indent=2) + "\n")
+        sys.exit(0 if res.get("status") == "discovered" else 1)
+
+    if args.command == "analyze":
+        res = analyze_manifest(args.manifest) if args.manifest else analyze_image(args.image)
+        if res.get("status") == "analyzed" and args.markdown:
+            res["markdown"] = format_analysis_markdown(res)
+        sys.stdout.write(json.dumps(res, indent=2) + "\n")
+        sys.exit(0 if res.get("status") == "analyzed" else 1)
 
 
 if __name__ == "__main__":

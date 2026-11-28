@@ -51,6 +51,8 @@ def run_comparison(
     regions: bool = False,
     grid: tuple[int, int] | str = (4, 4),
     region_weights: dict[str, Any] | None = None,
+    tolerance: int = 0,
+    ssim: bool = False,
 ) -> dict[str, Any]:
     """Run visual comparison and generate artifacts for a single reference.
 
@@ -149,8 +151,19 @@ def run_comparison(
             ),
         }
 
+    # Validate tolerance
+    if isinstance(tolerance, bool) or not isinstance(tolerance, int) or tolerance < 0 or tolerance > 255:
+        return {
+            "referenceId": reference_id,
+            "status": "failed",
+            "error": make_error(
+                "invalid_tolerance",
+                f"Tolerance must be an integer between 0 and 255, got {tolerance!r}.",
+            ),
+        }
+
     # 3. Perform comparison (dimensions, pixel differences, MAE)
-    comp_res = compare_images(reference_path, actual_path)
+    comp_res = compare_images(reference_path, actual_path, ssim=ssim)
     if comp_res.get("status") != "compared":
         fail_report: dict[str, Any] = {
             "referenceId": reference_id,
@@ -193,7 +206,7 @@ def run_comparison(
 
         # Diff
         existed_diff = diff_file.exists()
-        diff_res = make_diff(reference_path, actual_path, diff_file, overwrite=overwrite)
+        diff_res = make_diff(reference_path, actual_path, diff_file, overwrite=overwrite, tolerance=tolerance)
         if diff_res.get("status") != "written":
             raise ArtifactGenerationError(
                 diff_res.get("error", make_error("artifact_error", "Failed to create diff"))
@@ -236,14 +249,18 @@ def run_comparison(
         }
 
     # 6. Success: return formatted report matching spec §7.7
+    metrics_doc: dict[str, Any] = {
+        "mae": comp_res["metrics"]["mae"],
+    }
+    if ssim and "ssim" in comp_res["metrics"]:
+        metrics_doc["ssim"] = comp_res["metrics"]["ssim"]
+
     report: dict[str, Any] = {
         "referenceId": reference_id,
         "status": "compared",
         "referenceSize": comp_res["referenceSize"],
         "actualSize": comp_res["actualSize"],
-        "metrics": {
-            "mae": comp_res["metrics"]["mae"],
-        },
+        "metrics": metrics_doc,
         "artifacts": {
             "overlay": f"comparison/{reference_id}-overlay.png",
             "diff": f"comparison/{reference_id}-diff.png",
@@ -252,11 +269,19 @@ def run_comparison(
         "differingPixels": diff_res["differingPixels"],
         "issues": [],
     }
+    if tolerance > 0:
+        report["tolerance"] = tolerance
 
     if regions:
         ref_arr, ref_size, _ = load_image(reference_path)
         act_arr, act_size, _ = load_image(actual_path)
-        region_items = compute_regions(ref_arr, act_arr, rows=parsed_rows, cols=parsed_cols)
+        region_items = compute_regions(
+            ref_arr,
+            act_arr,
+            rows=parsed_rows,
+            cols=parsed_cols,
+            tolerance=tolerance,
+        )
         effective_rows = max(1, min(parsed_rows, ref_size.height))
         effective_cols = max(1, min(parsed_cols, ref_size.width))
         regions_doc: dict[str, Any] = {

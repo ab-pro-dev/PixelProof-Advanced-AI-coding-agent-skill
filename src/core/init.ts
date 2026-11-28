@@ -10,6 +10,68 @@ function pathEscape(message: string) {
   } };
 }
 
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+
+export function hasReferenceImages(directory = "."): boolean {
+  const dir = path.resolve(directory);
+  const refsDir = path.join(dir, "references");
+  try {
+    const stat = fs.lstatSync(refsDir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      return false;
+    }
+    const queue = [refsDir];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          queue.push(full);
+        } else if (entry.isFile() && IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export function ensureConfigFile(directory = ".", overwrite = false) {
+  const dir = path.resolve(directory);
+  const target = path.resolve(dir, "pixelproof.config.json");
+  if (!target.startsWith(dir + path.sep) && dir !== path.parse(dir).root) {
+    return pathEscape("Output path escapes target directory.");
+  }
+  try {
+    let exists = false;
+    try {
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) {
+        return pathEscape("Refusing symbolic link: " + target);
+      }
+      if (!stat.isFile()) {
+        return { status: "failed", error: makeError("output_exists", "Output already exists: " + target) };
+      }
+      exists = true;
+    } catch (err: any) {
+      if (err.code !== "ENOENT") throw err;
+    }
+    if (exists && !overwrite) {
+      return { status: "skipped", path: "pixelproof.config.json" };
+    }
+    if (exists && overwrite) {
+      fs.unlinkSync(target);
+    }
+    fs.writeFileSync(target, JSON.stringify(BUILTIN_DEFAULTS, null, 2) + "\n", { flag: "wx" });
+    return { status: "created", path: "pixelproof.config.json" };
+  } catch (err: any) {
+    return { status: "failed", error: makeError("write_failed", err.message) };
+  }
+}
+
 export function initProject(directory = ".", overwrite = false) {
   const dir = path.resolve(directory);
   const files = ["references.json", "references/.gitkeep", "pixelproof.config.json"];
