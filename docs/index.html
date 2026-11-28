@@ -86,6 +86,7 @@
           <div class="terminal-tabs">
             <button class="terminal-tab active" data-cmd="install">install</button>
             <button class="terminal-tab" data-cmd="skill">install-skill</button>
+            <button class="terminal-tab" data-cmd="check">check</button>
             <button class="terminal-tab" data-cmd="doctor">doctor</button>
             <button class="terminal-tab" data-cmd="npx">npx</button>
           </div>
@@ -116,8 +117,8 @@
           <div class="stat-label">Supported AI Coding Agents</div>
         </div>
         <div class="stat-card">
-          <div class="stat-val">54 kB</div>
-          <div class="stat-label">Zero-Bloat NPM Package</div>
+          <div class="stat-val">76 kB</div>
+          <div class="stat-label">Lean NPM Package + MCP</div>
         </div>
         <div class="stat-card">
           <div class="stat-val">Zero</div>
@@ -237,8 +238,7 @@
           <span class="step-number">Step 01</span>
           <h3 class="step-title">Auto-Discover References</h3>
           <p class="step-desc">
-            Drop images into <code>references/</code>. The agent inspects dimensions, 
-            infers routes, and writes <code>references.json</code> automatically.
+            Drop images into <code>references/</code> and run <code>pixelproof init</code> (or <code>pixelproof discover</code>) to detect dimensions, ports &amp; routes automatically.
           </p>
         </div>
 
@@ -253,10 +253,10 @@
 
         <div class="step-card">
           <span class="step-number">Step 03</span>
-          <h3 class="step-title">Analyze Visual Tokens</h3>
+          <h3 class="step-title">Extract Design Tokens</h3>
           <p class="step-desc">
-            The agent writes <code>design-spec.md</code> mapping typography, layout grids, 
-            colors, margins, and component boundaries.
+            <code>pixelproof analyze --markdown</code> extracts exact dominant hex palette swatches, 
+            light/dark theme, and layout section bands.
           </p>
         </div>
 
@@ -273,26 +273,26 @@
           <span class="step-number">Step 05</span>
           <h3 class="step-title">Capture Localhost</h3>
           <p class="step-desc">
-            <code>pixelproof capture</code> uses headless Playwright Chromium to photograph 
-            exact viewports with deterministic rendering.
+            <code>pixelproof capture</code> photographs <code>viewport</code>, scrolling <code>fullPage</code>, 
+            or CSS <code>selector</code> elements deterministically.
           </p>
         </div>
 
         <div class="step-card">
           <span class="step-number">Step 06</span>
-          <h3 class="step-title">Compare & Rank Diff</h3>
+          <h3 class="step-title">Compare &amp; Score (MAE/SSIM)</h3>
           <p class="step-desc">
-            <code>pixelproof compare --regions</code> computes MAE, differing pixels, 
-            diff masks, and ranks 4×4 regions by defect priority.
+            <code>pixelproof compare --regions --ssim</code> computes MAE, SSIM, 
+            <code>--tolerance</code> masks, and 4×4 defect priority rankings.
           </p>
         </div>
 
         <div class="step-card">
           <span class="step-number">Step 07</span>
-          <h3 class="step-title">Iterate & Refine</h3>
+          <h3 class="step-title">Single-Call Check &amp; Refine</h3>
           <p class="step-desc">
-            <code>pixelproof iterate</code> tracks deltas vs previous run, detecting stalls 
-            and visual regressions until the page matches.
+            <code>pixelproof check</code> chains capture + comparison + progress (plus inline MCP diff PNGs) 
+            in one step until differences reach zero.
           </p>
         </div>
 
@@ -457,8 +457,8 @@
               <td class="cmd-code">install-skill</td>
               <td>
                 <div class="cmd-copy-cell">
-                  <code>pixelproof install-skill [--agent &lt;name&gt;]</code>
-                  <button class="table-copy-btn" title="Copy command" data-copy="pixelproof install-skill">
+                  <code>pixelproof install-skill [--agent &lt;name&gt;] [--mcp]</code>
+                  <button class="table-copy-btn" title="Copy command" data-copy="pixelproof install-skill --mcp">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -466,13 +466,13 @@
                   </button>
                 </div>
               </td>
-              <td>Configures AI agent instructions for Antigravity, Claude, Cursor, Copilot, OpenCode, Codex.</td>
+              <td>Configures skills, <code>/pixelproof</code> slash commands, and optional MCP server across AI assistants.</td>
             </tr>
             <tr>
               <td class="cmd-code">uninstall-skill</td>
               <td>
                 <div class="cmd-copy-cell">
-                  <code>pixelproof uninstall-skill [--agent &lt;name&gt;]</code>
+                  <code>pixelproof uninstall-skill [--agent &lt;name&gt;] [--mcp]</code>
                   <button class="table-copy-btn" title="Copy command" data-copy="pixelproof uninstall-skill">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -481,7 +481,7 @@
                   </button>
                 </div>
               </td>
-              <td>Cleanly removes PixelProof skill files and instruction sections from AI assistants.</td>
+              <td>Cleanly removes PixelProof skill files, slash commands, and MCP config entries.</td>
             </tr>
             <tr>
               <td class="cmd-code">init</td>
@@ -496,7 +496,67 @@
                   </button>
                 </div>
               </td>
-              <td>Optional scaffold for starter <code>references.json</code> and configuration.</td>
+              <td>Auto-discovers screenshots in <code>references/</code> when present, or scaffolds starter config.</td>
+            </tr>
+            <tr>
+              <td class="cmd-code">discover</td>
+              <td>
+                <div class="cmd-copy-cell">
+                  <code>pixelproof discover [--dir &lt;path&gt;] [--base-url &lt;url&gt;]</code>
+                  <button class="table-copy-btn" title="Copy command" data-copy="pixelproof discover">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                  </button>
+                </div>
+              </td>
+              <td>Scans screenshots, detects pixel sizes &amp; active localhost ports, writes <code>references.json</code>.</td>
+            </tr>
+            <tr>
+              <td class="cmd-code">analyze</td>
+              <td>
+                <div class="cmd-copy-cell">
+                  <code>pixelproof analyze --manifest &lt;p&gt; [--markdown]</code>
+                  <button class="table-copy-btn" title="Copy command" data-copy="pixelproof analyze --manifest references.json --markdown">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                  </button>
+                </div>
+              </td>
+              <td>Extracts dominant hex palette, light/dark polarity, and horizontal section bands.</td>
+            </tr>
+            <tr>
+              <td class="cmd-code">check</td>
+              <td>
+                <div class="cmd-copy-cell">
+                  <code>pixelproof check [--tolerance &lt;n&gt;] [--ssim]</code>
+                  <button class="table-copy-btn" title="Copy command" data-copy="pixelproof check">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                  </button>
+                </div>
+              </td>
+              <td>Single-call capture + region diff + progress check + <code>run_summary.json</code> generation.</td>
+            </tr>
+            <tr>
+              <td class="cmd-code">mcp</td>
+              <td>
+                <div class="cmd-copy-cell">
+                  <code>pixelproof mcp</code>
+                  <button class="table-copy-btn" title="Copy command" data-copy="pixelproof mcp">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                  </button>
+                </div>
+              </td>
+              <td>Zero-dependency stdio MCP server attaching diff PNGs directly in AI tool results.</td>
             </tr>
             <tr>
               <td class="cmd-code">validate</td>

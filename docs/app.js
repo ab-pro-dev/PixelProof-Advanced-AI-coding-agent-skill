@@ -91,7 +91,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const commands = {
     install: 'npm install -g pixelproof-ui',
-    skill: 'pixelproof install-skill',
+    skill: 'pixelproof install-skill --mcp',
+    check: 'pixelproof check --ssim --tolerance 4',
     doctor: 'pixelproof doctor',
     npx: 'npx pixelproof-ui doctor'
   };
@@ -196,12 +197,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const copyAgentBtn = document.getElementById('copy-agent-btn');
 
   const agentCommands = {
-    antigravity: 'pixelproof install-skill --agent antigravity\n# Target: ~/.gemini/config/skills/pixelproof/SKILL.md',
-    claude: 'pixelproof install-skill --agent claude\n# Target: CLAUDE.md in project root',
-    cursor: 'pixelproof install-skill --agent cursor\n# Target: .cursor/rules/pixelproof.mdc',
+    antigravity: 'pixelproof install-skill --agent antigravity --mcp\n# Installs ~/.gemini/config/skills/, ~/.agents/skills/ & /pixelproof workflows + MCP',
+    claude: 'pixelproof install-skill --agent claude --mcp\n# Installs CLAUDE.md + /pixelproof, /pixelproof:init, /pixelproof:verify commands + MCP',
+    cursor: 'pixelproof install-skill --agent cursor --mcp\n# Installs .cursor/rules/pixelproof.mdc + /pixelproof slash commands + MCP',
     copilot: 'pixelproof install-skill --agent copilot\n# Target: .github/copilot-instructions.md',
-    opencode: 'pixelproof install-skill --agent opencode\n# Target: AGENTS.md in project root',
-    codex: 'pixelproof install-skill --agent codex\n# Target: AGENTS.md (OpenAI Codex / Aider)'
+    opencode: 'pixelproof install-skill --agent opencode\n# Installs AGENTS.md + .agents/skills/ & /pixelproof workflows',
+    codex: 'pixelproof install-skill --agent codex\n# Installs AGENTS.md + .agents/skills/ & /pixelproof workflows'
   };
 
   function getActiveAgentCommand() {

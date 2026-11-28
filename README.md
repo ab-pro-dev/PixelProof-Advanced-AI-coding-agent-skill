@@ -143,14 +143,14 @@ npm list -g pixelproof-ui   # Should output: (empty)
 
 When an AI agent is tasked with reconstructing a website from screenshots, it follows PixelProof's mandatory workflow:
 
-1. **Register References (`pixelproof init` / `validate`)**: Index screenshot files and viewport dimensions into `references.json`.
+1. **Discover & Register References (`pixelproof init` / `discover`)**: Auto-scan `references/` images, read pixel dimensions, infer routes & localhost URL, and write `references.json` automatically.
 2. **Inspect Project (`pixelproof inspect`)**: Detect framework (React, Next.js, Vue, plain HTML), build scripts, styling system, and Git status in read-only mode.
-3. **Analyze Design**: Read reference screenshots and compile `design-spec.md` (spacing, typography, layout tokens).
+3. **Analyze Design (`pixelproof analyze`)**: Extract exact background color, theme polarity, dominant hex palette, and layout section bands into `design-spec.md`.
 4. **Implement Code**: Scaffold components and routes matching existing project conventions.
-5. **Capture Browser (`pixelproof capture`)**: Launch headless Chromium via Playwright and take deterministic screenshots of all routes.
-6. **Compare & Rank (`pixelproof compare`)**: Produce difference overlays, diff masks, and calculate region-by-region defect scores.
-7. **Iterate & Refine (`pixelproof iterate` & `progress`)**: Apply targeted CSS/layout fixes starting with the highest-ranked component. Re-capture and verify progress deltas.
-8. **Verify & Report (`pixelproof report`)**: Generate audit-ready Markdown and JSON evidence reports summarizing the visual delta.
+5. **Capture Browser (`pixelproof capture`)**: Launch headless Chromium via Playwright for `viewport`, `fullPage`, or `selector` screenshots.
+6. **Compare & Rank (`pixelproof compare`)**: Produce overlays, diff masks, SSIM/MAE scores (with optional `--tolerance`), and 4x4 region priority rankings.
+7. **Single-Call Iterate & Refine (`pixelproof check` / `iterate` & `progress`)**: Run capture + region diff + progress evaluation in one step (`pixelproof check`) or via MCP with inline diff PNGs.
+8. **Verify & Report (`pixelproof report`)**: Generate audit-ready Markdown and JSON evidence reports summarizing measured visual deltas.
 
 ---
 
