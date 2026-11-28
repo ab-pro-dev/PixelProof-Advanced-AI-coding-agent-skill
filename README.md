@@ -1,6 +1,6 @@
 # PixelProof UI
 
-> **Status: v0.2.0** — Open-source deterministic visual verification toolkit and AI coding-agent skill for multi-page UI reconstruction.
+> **Status: v0.2.1** — Open-source deterministic visual verification toolkit and AI coding-agent skill for multi-page UI reconstruction.
 
 [![npm version](https://img.shields.io/npm/v/pixelproof-ui.svg)](https://www.npmjs.com/package/pixelproof-ui)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
