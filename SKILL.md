@@ -35,7 +35,7 @@ Do not activate PixelProof for backend-only tasks, non-visual refactorings, or p
 ## 3. The Mandatory Workflow
 
 Follow the §5 execution workflow in order:
-- **Step 01: Register the references** — BUILT (`pixelproof discover`, `pixelproof init`, `pixelproof validate`): Run `pixelproof discover` (or `pixelproof init` when `references/` already has screenshots) to auto-scan `references/` images, read exact pixel dimensions, infer routes & localhost URL, and generate `references.json` deterministically.
+- **Step 01: Register the references** — BUILT (`pixelproof init`, `pixelproof discover`, `pixelproof slice`, `pixelproof validate`): Run `pixelproof init [paths...]` to create `references/`, import screenshots, auto-detect sizes/routes/`fullPage`, slice tall screenshots into `.pixelproof/slices/`, and generate `references.json`.
 - **Step 02: Inspect the project** — BUILT (`pixelproof inspect`); token/route extractors (NOT BUILT YET).
 - **Step 03: Analyze the visual design** — BUILT (`pixelproof analyze`): Run `pixelproof analyze --manifest references.json --markdown` to extract exact background/palette hex colors and layout section bands before writing `design-spec.md`.
 - **Step 04: Implement the pages** — Agent step editing code; template scaffolders (NOT BUILT YET).

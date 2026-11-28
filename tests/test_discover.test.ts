@@ -101,4 +101,30 @@ describe("pixelproof discover & smart init", () => {
 
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  test("smart init imports positional external screenshots into fresh project and auto-slices tall pages", () => {
+    const srcDir = fs.mkdtempSync(path.join(tmpdir(), "pixelproof-src-"));
+    const projDir = fs.mkdtempSync(path.join(tmpdir(), "pixelproof-empty-proj-"));
+    const externalShot = path.join(srcDir, "My Landing Shot.png");
+    createSolidPng(externalShot, 600, 2300);
+
+    const res = runCli(["init", externalShot, "--dir", projDir, "--base-url", "http://127.0.0.1:5173"]);
+    assert.equal(res.code, 0);
+    assert.equal(res.doc.status, "created");
+    assert.equal(res.doc.mode, "imported_and_discovered");
+    assert.equal(res.doc.referenceCount, 1);
+    assert.ok(fs.existsSync(path.join(projDir, "references", "my-landing-shot.png")));
+    assert.ok(fs.existsSync(path.join(projDir, "references.json")));
+    assert.ok(fs.existsSync(path.join(projDir, "pixelproof.config.json")));
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(projDir, "references.json"), "utf8"));
+    assert.equal(manifest.references[0].captureType, "fullPage");
+    assert.ok(res.doc.slices && res.doc.slices.totalSlices >= 2);
+    for (const s of res.doc.slices.references[0].slices) {
+      assert.ok(fs.existsSync(s.path));
+    }
+
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    fs.rmSync(projDir, { recursive: true, force: true });
+  });
 });

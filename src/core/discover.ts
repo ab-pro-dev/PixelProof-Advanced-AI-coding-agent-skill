@@ -117,6 +117,18 @@ export async function discoverProject(options: DiscoverOptions = {}): Promise<{
   if (execRes.parsedJson) {
     if (execRes.parsedJson.status === "discovered") {
       execRes.parsedJson.baseUrlSource = baseUrlSource;
+      const refs = execRes.parsedJson.manifest?.references;
+      const hasTall = Array.isArray(refs) && refs.some((r: any) => r.captureType === "fullPage");
+      if (!options.dryRun && hasTall) {
+        const slicesDir = path.join(projectDir, ".pixelproof", "slices");
+        const sliceRes = await runPythonCli(
+          ["slice", "--manifest", outPath, "--out", slicesDir, "--overwrite"],
+          { pythonCommand: options.pythonCommand, unavailableCode: "slice_unavailable" }
+        );
+        if (sliceRes.parsedJson?.status === "sliced" && sliceRes.parsedJson.totalSlices > 0) {
+          execRes.parsedJson.slices = sliceRes.parsedJson;
+        }
+      }
     }
     return {
       exitCode: execRes.exitCode,

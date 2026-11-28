@@ -50,6 +50,11 @@ def _infer_route_and_scale(stem: str) -> tuple[str, int]:
     return f"/{normalized.replace('_', '-')}", dsf
 
 
+def _is_tall_full_page(vp_w: int, vp_h: int) -> bool:
+    """Detect tall scrolling pages while leaving standard mobile portrait screenshots as viewport."""
+    return vp_h > 1400 and (vp_h >= 2000 or (vp_h / max(1, vp_w)) >= 1.6)
+
+
 def _is_within(child: Path, parent: Path) -> bool:
     try:
         child.resolve().relative_to(parent.resolve())
@@ -168,11 +173,12 @@ def discover_references(
             vp_w, vp_h = pixel_w, pixel_h
 
         rel_img = img_path.resolve().relative_to(manifest_dir).as_posix()
+        is_tall = _is_tall_full_page(vp_w, vp_h)
         entry: dict[str, Any] = {
             "id": ref_id,
             "route": route,
-            "captureType": "viewport",
-            "viewport": {"width": vp_w, "height": vp_h},
+            "captureType": "fullPage" if is_tall else "viewport",
+            "viewport": {"width": vp_w, "height": 900 if is_tall else vp_h},
             "image": rel_img,
         }
         if dsf != 1:

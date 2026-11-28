@@ -56,6 +56,7 @@ HINTS: dict[str, str] = {
     "report_unavailable": "Ensure Python 3.12+ and pixelproof_image are installed and accessible on PATH.",
     "selector_missing": "Provide a non-empty CSS 'selector' string when captureType is 'selector'.",
     "selector_not_found": "Ensure the CSS selector specified for capture exists and is visible on the page.",
+    "slice_unavailable": "Ensure Python 3.12+ and pixelproof_image are installed and accessible on PATH.",
     "state_corrupt": "Restore or delete the corrupted iterations.json file in the state directory.",
     "state_missing": "Run 'pixelproof iterate' first to create the initial iteration state before checking progress.",
     "summary_missing": "Ensure the run summary JSON file exists at the specified path.",

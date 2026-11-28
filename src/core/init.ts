@@ -4,13 +4,106 @@ import { BUILTIN_DEFAULTS } from "./config.js";
 import { makeError } from "./hints.js";
 
 function pathEscape(message: string) {
-  return { status: "failed", error: {
+  return { status: "failed" as const, error: {
     ...makeError("path_escape", message),
     hint: "Remove symbolic links from output paths and keep generated files inside DIR.",
   } };
 }
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+
+export function importReferenceImages(
+  directory: string,
+  sourcePaths: string[],
+  overwrite = false
+): { status: "imported"; importedFiles: string[] } | { status: "failed"; error: any } {
+  const dir = path.resolve(directory);
+  const refsDir = path.resolve(dir, "references");
+  if (!refsDir.startsWith(dir + path.sep) && dir !== path.parse(dir).root) {
+    return pathEscape("References directory escapes target directory.");
+  }
+
+  try {
+    try {
+      const refStat = fs.lstatSync(refsDir);
+      if (refStat.isSymbolicLink() || !refStat.isDirectory()) {
+        return refStat.isSymbolicLink()
+          ? pathEscape(`Refusing symbolic link: ${refsDir}`)
+          : { status: "failed", error: makeError("output_exists", `Output already exists: ${refsDir}`) };
+      }
+    } catch (err: any) {
+      if (err.code !== "ENOENT") throw err;
+    }
+
+    const planned: Array<{ src: string; dest: string; rel: string }> = [];
+    const seenDest = new Set<string>();
+
+    for (const rawSource of sourcePaths) {
+      const src = path.resolve(rawSource);
+      let stat: fs.Stats;
+      try {
+        stat = fs.lstatSync(src);
+      } catch (err: any) {
+        if (err.code === "ENOENT") {
+          return { status: "failed", error: makeError("missing_file", `Screenshot file not found: ${rawSource}`) };
+        }
+        throw err;
+      }
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        return {
+          status: "failed",
+          error: makeError("image_unreadable", `Expected a regular image file, got: ${rawSource}`),
+        };
+      }
+      const ext = path.extname(src).toLowerCase();
+      if (!IMAGE_EXTENSIONS.has(ext)) {
+        return {
+          status: "failed",
+          error: makeError("image_unreadable", `Unsupported image extension '${ext}': ${rawSource}`),
+        };
+      }
+
+      const rawStem = path.basename(src, ext);
+      const cleanStem = rawStem.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase() || "reference";
+      let candidateName = `${cleanStem}${ext}`;
+      let counter = 2;
+      while (seenDest.has(candidateName)) {
+        candidateName = `${cleanStem}-${counter}${ext}`;
+        counter++;
+      }
+      seenDest.add(candidateName);
+
+      const dest = path.resolve(refsDir, candidateName);
+      if (!dest.startsWith(refsDir + path.sep)) {
+        return pathEscape("Destination image path escapes references directory.");
+      }
+      try {
+        const destStat = fs.lstatSync(dest);
+        if (destStat.isSymbolicLink()) {
+          return pathEscape(`Refusing symbolic link destination: ${dest}`);
+        }
+        if (!overwrite) {
+          return { status: "failed", error: makeError("output_exists", `Output already exists: ${dest}`) };
+        }
+      } catch (err: any) {
+        if (err.code !== "ENOENT") throw err;
+      }
+      planned.push({ src, dest, rel: `references/${candidateName}` });
+    }
+
+    fs.mkdirSync(refsDir, { recursive: true });
+    for (const item of planned) {
+      if (overwrite && fs.existsSync(item.dest)) {
+        fs.unlinkSync(item.dest);
+      }
+      fs.copyFileSync(item.src, item.dest);
+    }
+
+    return { status: "imported", importedFiles: planned.map((p) => p.rel) };
+  } catch (err: any) {
+    return { status: "failed", error: makeError("write_failed", err.message) };
+  }
+}
 
 export function hasReferenceImages(directory = "."): boolean {
   const dir = path.resolve(directory);

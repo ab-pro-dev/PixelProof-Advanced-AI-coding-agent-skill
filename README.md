@@ -161,9 +161,10 @@ All commands support `--help` for full argument details.
 | Command | Purpose |
 | :--- | :--- |
 | `pixelproof --version` | Print installed `pixelproof-ui` version (`-v`, optional `--json`) |
-| `pixelproof init` | Scaffold starter files, or auto-discover screenshots if `references/` has images |
+| `pixelproof init` | Create `references/`, import optional screenshot paths, or auto-discover existing images |
 | `pixelproof discover` | Scan `references/` screenshots, detect dimensions & localhost port, write `references.json` |
 | `pixelproof analyze` | Extract exact dominant hex palette, theme polarity, and layout section bands |
+| `pixelproof slice` | Crop tall `fullPage` screenshots into overlapping readable strips for AI vision |
 | `pixelproof check` | Run capture + region comparison + progress evaluation in one single call |
 | `pixelproof mcp` | Run stdio MCP server returning inline diff PNGs & structured visual metrics (`install-skill --mcp`) |
 | `pixelproof doctor` | Inspect Node, Python, Pillow, NumPy, and Playwright Chromium readiness |

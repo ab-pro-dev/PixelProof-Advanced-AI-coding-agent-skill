@@ -79,6 +79,24 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: "pixelproof_slice",
+    description:
+      "Slice tall fullPage screenshots into overlapping readable PNG strips so AI vision reads small text sharply.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        image: { type: "string", description: "Path to one reference image." },
+        manifest: { type: "string", description: "Path to references.json manifest." },
+        out: { type: "string", description: "Output slice folder (default: .pixelproof/slices)." },
+        sliceHeight: { type: "integer", minimum: 100 },
+        overlap: { type: "integer", minimum: 0 },
+        overwrite: { type: "boolean" },
+        pythonCommand: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "pixelproof_inspect",
     description:
       "Inspect a frontend project directory in read-only mode to detect framework, package manager, scripts, and git status.",
@@ -221,6 +239,30 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<any>> = {
     const res = await runPythonCli(cliArgs, {
       pythonCommand: args?.pythonCommand,
       unavailableCode: "analyze_unavailable",
+    });
+    const payload = res.parsedJson ?? { status: "failed", error: res.error };
+    return toolJsonResponse(payload, res.exitCode !== 0 || res.status === "failed");
+  },
+
+  pixelproof_slice: async (args) => {
+    const cliArgs = ["slice", "--out", typeof args?.out === "string" ? args.out : ".pixelproof/slices"];
+    if (typeof args?.manifest === "string" && args.manifest.trim()) {
+      cliArgs.push("--manifest", args.manifest);
+    } else if (typeof args?.image === "string" && args.image.trim()) {
+      cliArgs.push("--image", args.image);
+    } else {
+      return toolJsonResponse(
+        { status: "failed", error: { code: "usage_error", message: "Provide 'image' or 'manifest'." } },
+        true
+      );
+    }
+    if (typeof args?.sliceHeight === "number") cliArgs.push("--slice-height", String(args.sliceHeight));
+    if (typeof args?.overlap === "number") cliArgs.push("--overlap", String(args.overlap));
+    if (args?.overwrite) cliArgs.push("--overwrite");
+
+    const res = await runPythonCli(cliArgs, {
+      pythonCommand: args?.pythonCommand,
+      unavailableCode: "slice_unavailable",
     });
     const payload = res.parsedJson ?? { status: "failed", error: res.error };
     return toolJsonResponse(payload, res.exitCode !== 0 || res.status === "failed");

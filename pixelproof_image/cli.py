@@ -29,6 +29,7 @@ from pixelproof_image.iteration import evaluate_progress, record_iteration
 from pixelproof_image.manifest import validate_manifest
 from pixelproof_image.regions import parse_grid, validate_region_weights
 from pixelproof_image.report import run_comparison
+from pixelproof_image.slice import slice_image, slice_manifest
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -269,6 +270,24 @@ def main(argv: list[str] | None = None) -> None:
         default=False,
         help="Include ready-to-paste Markdown design-spec summary in output.",
     )
+
+    # 9. Slice subcommand
+    slice_parser = subparsers.add_parser(
+        "slice",
+        help="Slice tall reference screenshots into overlapping readable PNG strips for AI vision.",
+    )
+    slice_group = slice_parser.add_mutually_exclusive_group(required=True)
+    slice_group.add_argument("--image", help="Path to a single reference screenshot.")
+    slice_group.add_argument("--manifest", help="Path to references.json manifest.")
+    slice_parser.add_argument(
+        "--out",
+        required=True,
+        dest="output_dir",
+        help="Output directory for cropped slice PNGs.",
+    )
+    slice_parser.add_argument("--slice-height", type=int, default=1000, dest="slice_height")
+    slice_parser.add_argument("--overlap", type=int, default=120)
+    slice_parser.add_argument("--overwrite", action="store_true", default=False)
 
     args = parser.parse_args(argv)
 
@@ -609,6 +628,26 @@ def main(argv: list[str] | None = None) -> None:
             res["markdown"] = format_analysis_markdown(res)
         sys.stdout.write(json.dumps(res, indent=2) + "\n")
         sys.exit(0 if res.get("status") == "analyzed" else 1)
+
+    if args.command == "slice":
+        if args.manifest:
+            res = slice_manifest(
+                args.manifest,
+                args.output_dir,
+                slice_height=args.slice_height,
+                overlap=args.overlap,
+                overwrite=args.overwrite,
+            )
+        else:
+            res = slice_image(
+                args.image,
+                args.output_dir,
+                slice_height=args.slice_height,
+                overlap=args.overlap,
+                overwrite=args.overwrite,
+            )
+        sys.stdout.write(json.dumps(res, indent=2) + "\n")
+        sys.exit(0 if res.get("status") == "sliced" else 1)
 
 
 if __name__ == "__main__":

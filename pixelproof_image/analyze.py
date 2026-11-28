@@ -28,7 +28,7 @@ def _extract_palette(rgb_arr: np.ndarray, max_colors: int = 6) -> list[dict[str,
     scale = min(1.0, 160.0 / max(1, max(w, h)))
     small = pil_img.resize(
         (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
-        Image.Resampling.BILINEAR,
+        Image.Resampling.NEAREST,
     )
     quantized = small.quantize(colors=max(2, min(16, max_colors * 2)), method=Image.Quantize.MEDIANCUT)
     palette = quantized.getpalette() or []

@@ -48,8 +48,9 @@ Requested subcommand or context: \`$ARGUMENTS\`
 ## Subcommand Routing
 - If \`$ARGUMENTS\` starts with \`init\`:
   1. Run \`pixelproof doctor\` to verify Node, Python, Pillow, NumPy, and Chromium readiness.
-  2. Run \`pixelproof init\` (or \`pixelproof discover\` if \`references/\` already contains screenshots) to automatically scan images, detect dimensions & localhost port, and generate \`references.json\` + \`pixelproof.config.json\`.
-  3. Run \`pixelproof inspect --project .\` (read-only) and \`pixelproof validate --manifest references.json\`.
+  2. Parse any screenshot file paths included after \`init\` (or check \`references/\` if already present). Run \`pixelproof init [paths...]\` — this creates \`references/\`, copies imported screenshots in cleanly, generates \`pixelproof.config.json\` + \`references.json\`, detects \`fullPage\` tall pages, and slices tall images into \`.pixelproof/slices/\` automatically.
+  3. Run \`pixelproof inspect --project .\`, \`pixelproof analyze --manifest references.json --markdown\`, and \`pixelproof validate --manifest references.json\`.
+  4. If \`.pixelproof/slices/\` contains cropped strips, inspect those slices so every word and detail is razor-sharp.
 - If \`$ARGUMENTS\` starts with \`verify\` or \`check\`:
   1. Confirm the local dev server is running (connect-only, localhost only).
   2. Run \`pixelproof check --manifest references.json --out .pixelproof\` (single call running capture, region comparison, progress check, and \`run_summary.json\`).
@@ -71,9 +72,9 @@ Requested subcommand or context: \`$ARGUMENTS\`
 Initialize PixelProof in the target project directory (\`$ARGUMENTS\` or \`.\` if omitted):
 
 1. Run \`pixelproof doctor\` to verify Node >= 20, Python >= 3.12, Pillow, NumPy, and Playwright Chromium.
-2. Run \`pixelproof init\` (it automatically runs \`pixelproof discover\` if \`references/\` already has screenshots, creating \`references.json\` with exact dimensions, inferred routes, and detected localhost \`baseUrl\`; or scaffolds starter files if \`references/\` is empty).
-3. Run \`pixelproof inspect --project .\` to inspect framework, scripts, and git status without editing project files.
-4. Run \`pixelproof validate --manifest references.json\` if screenshots are present and report readiness cleanly.`,
+2. Check \`$ARGUMENTS\`: if screenshot paths are provided (or attached by the user), pass them straight to \`pixelproof init <path1> [path2...]\`. Otherwise run \`pixelproof init\` in the project root. This automatically creates \`references/\`, copies any imported screenshots in, writes \`references.json\` + \`pixelproof.config.json\`, tags tall pages as \`fullPage\`, and generates readable \`.pixelproof/slices/\`.
+3. Run \`pixelproof inspect --project .\` and \`pixelproof analyze --manifest references.json --markdown\` cleanly.
+4. Run \`pixelproof validate --manifest references.json\` if screenshots are present and inspect any \`.pixelproof/slices/\` strips before implementing UI.`,
   },
   {
     id: "pixelproof-verify",

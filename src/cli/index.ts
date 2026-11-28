@@ -16,7 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { initProject, hasReferenceImages, ensureConfigFile } from "../core/init.js";
+import { initProject, hasReferenceImages, ensureConfigFile, importReferenceImages } from "../core/init.js";
 import { discoverProject } from "../core/discover.js";
 import { runCheckWorkflow } from "../core/check.js";
 import { loadConfig } from "../core/config.js";
@@ -84,6 +84,7 @@ Available Commands:
 Setup:
     discover         Auto-scan references/ screenshots and generate references.json
     analyze          Extract palette colors, theme, and section bands from reference images
+    slice            Crop tall fullPage screenshots into readable strips for AI vision
     check            Single-call capture + compare --regions + progress check
     mcp              Run stdio Model Context Protocol (MCP) server for AI agents
     install-skill    Install agent skill for Antigravity, Claude, Cursor, Copilot
@@ -850,21 +851,37 @@ async function runInit(args: string[]): Promise<void> {
   try {
     parsed = parseArgs({ args, options: {
       dir: { type: "string" },
+      from: { type: "string", multiple: true },
       "base-url": { type: "string" },
       overwrite: { type: "boolean" },
       python: { type: "string" },
       help: { type: "boolean", short: "h" },
-    }, strict: true, allowPositionals: false });
+    }, strict: true, allowPositionals: true });
   } catch (err: any) {
     printUsageError(err.message);
   }
   if (parsed.values.help) {
-    console.log("Usage: pixelproof init [--dir DIR] [--base-url URL] [--overwrite] [--python CMD]\nAuto-discovers screenshots if references/ contains images; otherwise creates starter files in DIR.");
+    console.log("Usage: pixelproof init [screenshot_paths...] [--from PATH] [--dir DIR] [--base-url URL] [--overwrite] [--python CMD]\nImports screenshot files (if passed) and auto-discovers references/ into references.json, or creates starter files if empty.");
     process.exit(0);
   }
 
   const targetDir = parsed.values.dir ?? ".";
-  if (hasReferenceImages(targetDir)) {
+  const sources = [
+    ...(parsed.positionals ?? []),
+    ...(Array.isArray(parsed.values.from) ? parsed.values.from : []),
+  ];
+
+  let importedFiles: string[] | undefined;
+  if (sources.length > 0) {
+    const imp = importReferenceImages(targetDir, sources, Boolean(parsed.values.overwrite));
+    if (imp.status === "failed") {
+      console.log(JSON.stringify(imp, null, 2));
+      process.exit(1);
+    }
+    importedFiles = imp.importedFiles;
+  }
+
+  if (sources.length > 0 || hasReferenceImages(targetDir)) {
     const configRes = ensureConfigFile(targetDir, Boolean(parsed.values.overwrite));
     if (configRes.status === "failed") {
       console.log(JSON.stringify(configRes, null, 2));
@@ -877,17 +894,21 @@ async function runInit(args: string[]): Promise<void> {
       pythonCommand: parsed.values.python,
     });
     if (result.status === "discovered") {
-      const createdFiles = ["references.json"];
+      const createdFiles = [...(importedFiles ?? []), "references.json"];
       if (configRes.status === "created") createdFiles.push("pixelproof.config.json");
-      console.log(JSON.stringify({
+      const outDoc: Record<string, any> = {
         status: "created",
-        mode: "auto_discovered",
+        mode: importedFiles ? "imported_and_discovered" : "auto_discovered",
         directory: path.resolve(targetDir),
         createdFiles,
         referenceCount: result.referenceCount,
         baseUrlSource: result.baseUrlSource,
         manifest: result.manifest,
-      }, null, 2));
+      };
+      if (result.slices) {
+        outDoc.slices = result.slices;
+      }
+      console.log(JSON.stringify(outDoc, null, 2));
       process.exit(0);
     }
     console.log(JSON.stringify(result, null, 2));
@@ -1153,6 +1174,86 @@ async function runAnalyzeCommand(args: string[]): Promise<void> {
   process.exit(res.exitCode);
 }
 
+function printSliceHelp(): void {
+  console.log(`Slice tall reference screenshots into overlapping readable PNG strips for AI vision.
+
+Usage:
+  pixelproof slice (--image <path> | --manifest <path>) --out <dir> [options]
+
+Options:
+  --image <path>         Slice a single reference image
+  --manifest <path>      Slice all tall images in a manifest JSON file
+  --out <dir>            Output directory for cropped slice PNGs (default: .pixelproof/slices)
+  --slice-height <px>    Height per strip in pixels (default: 1000)
+  --overlap <px>         Overlap between consecutive strips (default: 120)
+  --overwrite            Overwrite existing slice PNGs
+  --python <cmd>         Python executable command or path (default: python)
+  --help, -h             Show help for slice command
+`);
+  process.exit(0);
+}
+
+async function runSliceCommand(args: string[]): Promise<void> {
+  let values: {
+    image?: string;
+    manifest?: string;
+    out?: string;
+    "slice-height"?: string;
+    overlap?: string;
+    overwrite?: boolean;
+    python?: string;
+    help?: boolean;
+  };
+  try {
+    const parsed = parseArgs({
+      args,
+      options: {
+        image: { type: "string" },
+        manifest: { type: "string" },
+        out: { type: "string", default: ".pixelproof/slices" },
+        "slice-height": { type: "string" },
+        overlap: { type: "string" },
+        overwrite: { type: "boolean" },
+        python: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+    values = parsed.values;
+  } catch (err: any) {
+    printUsageError(err?.message ?? String(err));
+  }
+
+  if (values.help) {
+    printSliceHelp();
+  }
+  if (!values.image && !values.manifest) {
+    printUsageError("Missing required flag: provide either --image <path> or --manifest <path>.");
+  }
+  if (values.image && values.manifest) {
+    printUsageError("Provide either --image or --manifest, not both.");
+  }
+
+  const cliArgs = ["slice", "--out", values.out ?? ".pixelproof/slices"];
+  if (values.manifest) cliArgs.push("--manifest", values.manifest);
+  else if (values.image) cliArgs.push("--image", values.image);
+  if (values["slice-height"] !== undefined) cliArgs.push("--slice-height", values["slice-height"]);
+  if (values.overlap !== undefined) cliArgs.push("--overlap", values.overlap);
+  if (values.overwrite) cliArgs.push("--overwrite");
+
+  const res = await runPythonCli(cliArgs, {
+    pythonCommand: values.python,
+    unavailableCode: "slice_unavailable",
+  });
+  if (res.status === "failed") {
+    console.log(JSON.stringify({ status: "failed", error: res.error }, null, 2));
+    process.exit(1);
+  }
+  process.stdout.write(res.stdout);
+  process.exit(res.exitCode);
+}
+
 function printInstallSkillHelp(): void {
   console.log(`Install PixelProof agent skill instructions and /pixelproof slash commands for AI coding agents.
 
@@ -1306,6 +1407,11 @@ async function main(): Promise<void> {
 
   if (firstArg === "analyze") {
     await runAnalyzeCommand(rawArgs.slice(1));
+    return;
+  }
+
+  if (firstArg === "slice") {
+    await runSliceCommand(rawArgs.slice(1));
     return;
   }
 
