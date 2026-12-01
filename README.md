@@ -90,6 +90,7 @@ Once installed, type `/pixelproof init`, `/pixelproof verify`, or `/pixelproof` 
 - **Direct import:** `/pixelproof init /path/to/screenshot.png` copies external screenshots cleanly, builds `references.json`, and slices tall pages automatically.
 - **2-step drop:** `/pixelproof init` creates `references/`, then drop screenshots into `references/` and run `/pixelproof` (`pixelproof check` auto-syncs starter placeholders and auto-detects live localhost dev ports like `5173`, `3000`, `4321`, `8080`, `4173`, `8000`, `4200`).
 - **1-message start:** Attach/paste a screenshot in chat with `/pixelproof build this UI` and the agent handles `init`, analysis, slicing, build, and verification for you.
+- **Persistent build configuration (`/pixelproof build`):** Inspects existing frameworks/dependencies/references/design-spec, asks only relevant configuration questions (or `--accept-recommended`), persists `.pixelproof/build-config.json` + `.pixelproof/implementation-plan.md`, and gates code generation until approved.
 
 The installer is **idempotent**: re-running it verifies your configuration and reports `already_installed` without creating duplicate entries. To cleanly strip PixelProof skill files and slash commands later, run `pixelproof uninstall-skill`.
 

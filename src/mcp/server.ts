@@ -9,6 +9,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline";
+import { prepareBuildSession } from "../core/build-config.js";
 import { runCheckWorkflow } from "../core/check.js";
 import { checkEnvironment } from "../core/check-environment.js";
 import { discoverProject } from "../core/discover.js";
@@ -196,6 +197,25 @@ const TOOL_DEFINITIONS = [
       type: "object",
       properties: {
         dir: { type: "string", description: "Project directory (default: .)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pixelproof_build",
+    description:
+      "Inspect existing project architecture/references/design-spec, return context-aware build questions or resume/persist approved .pixelproof/build-config.json and implementation-plan.md before any code generation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dir: { type: "string", description: "Project directory (default: .)." },
+        acceptRecommended: { type: "boolean" },
+        approve: { type: "boolean" },
+        approveChanges: { type: "boolean" },
+        decisions: { type: "object", description: "Custom build decisions object." },
+        edit: { type: "object", description: "Fields to edit on existing build-config.json." },
+        reset: { type: "boolean" },
+        nonInteractive: { type: "boolean" },
       },
       additionalProperties: false,
     },
@@ -403,6 +423,20 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<any>> = {
   pixelproof_followups: async (args) => {
     const dir = typeof args?.dir === "string" && args.dir.trim() ? args.dir : ".";
     return toolJsonResponse(evaluateProjectFollowUps(dir), false);
+  },
+
+  pixelproof_build: async (args) => {
+    const { exitCode, result } = prepareBuildSession({
+      dir: args?.dir,
+      acceptRecommended: Boolean(args?.acceptRecommended),
+      approve: Boolean(args?.approve),
+      approveChanges: Boolean(args?.approveChanges),
+      decisions: args?.decisions,
+      edit: args?.edit,
+      reset: Boolean(args?.reset),
+      nonInteractive: Boolean(args?.nonInteractive),
+    });
+    return toolJsonResponse(result, exitCode !== 0);
   },
 };
 

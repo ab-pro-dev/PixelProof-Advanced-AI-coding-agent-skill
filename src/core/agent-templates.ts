@@ -52,6 +52,11 @@ Requested subcommand or context: \`$ARGUMENTS\`
   3. Visually inspect the discovered candidate screenshots (and run \`pixelproof analyze\` / temporary \`pixelproof slice\` on tall pages if needed) to classify page types, routes, multi-page groupings, and clean target filenames. If any screenshot's page type or route is ambiguous, mark it \`uncertain: true\` and report it clearly to the user instead of silently guessing.
   4. Apply confirmed classifications via \`pixelproof init --classifications <json>\` (or MCP \`pixelproof_init\`) to transactionally move & rename screenshots into \`references/\`, generate \`references.json\` + \`pixelproof.config.json\`, and slice tall pages into \`.pixelproof/slices/\`.
   5. Do **not** begin frontend implementation during \`init\` — present the standardized post-init summary (\`initSummary\`: status, discovered/imported counts, pages & sections, routes, project state, and any uncertain/skipped/duplicate issues) followed by the context-aware \`followUps\` options (use a native selectable prompt if your agent UI supports it, otherwise display \`followUps.numberedText\`). Never auto-execute any follow-up without explicit user choice.
+- If \`$ARGUMENTS\` starts with \`build\`:
+  1. Run \`pixelproof build\` (or MCP \`pixelproof_build\`) first to inspect existing project architecture, dependencies, \`references.json\`, \`design-spec.md\`, and any existing \`.pixelproof/build-config.json\`.
+  2. **Never scaffold, install dependencies, or generate frontend code while \`canGenerateCode === false\` (\`status === "needs_approval"\`).**
+  3. Present \`pendingQuestions\` using native interactive UI if supported (or \`numberedPromptText\` otherwise), allowing the user to accept all recommended options or customize selections. For existing projects, preserve detected technologies unless the user explicitly approves changes (\`--approve-changes\`).
+  4. Once approved, persist \`.pixelproof/build-config.json\` and \`.pixelproof/implementation-plan.md\` via \`pixelproof build --accept-recommended\` / \`--approve\`, then implement strictly according to the approved plan.
 - If \`$ARGUMENTS\` starts with \`verify\` or \`check\`:
   1. Confirm the local dev server is running (connect-only, localhost only; \`pixelproof check\` auto-detects live ports like \`5173\`/\`3000\`/\`4321\`/\`8080\` when needed).
   2. Run \`pixelproof check --manifest references.json --out .pixelproof\` (auto-syncs placeholder manifests if screenshots were added to \`references/\`, captures, compares regions, tracks progress, and writes \`run_summary.json\`).
@@ -83,6 +88,20 @@ Initialize PixelProof in the target project directory (\`$ARGUMENTS\` or \`.\` i
    - Current project state (\`initSummary.projectState\`)
    - Any reference issues, skipped assets, duplicates, or uncertain classifications
    - Context-aware recommended next actions from \`followUps\` (render via native selectable UI if supported, or display \`followUps.numberedText\` as numbered choices with commands/prompts). **Never auto-execute follow-up actions or begin frontend code implementation during \`init\`.**`,
+  },
+  {
+    id: "pixelproof-build",
+    claudeSubName: "build",
+    description:
+      "Configure build stack, persist .pixelproof/build-config.json, and generate implementation plan before coding",
+    body: `# Workflow: pixelproof build
+
+Run interactive or non-interactive build configuration before writing any frontend code (\`$ARGUMENTS\`):
+
+1. Run \`pixelproof build\` (or MCP \`pixelproof_build\`) in the project root to inspect existing frameworks, styling, language, dependencies, \`references.json\`, \`design-spec.md\`, and any existing \`.pixelproof/build-config.json\`.
+2. If \`canGenerateCode\` is \`false\` (\`status: "needs_approval"\`), **do not scaffold, install dependencies, or generate frontend code**. Ask \`pendingQuestions\` via native interactive UI when available (or show \`numberedPromptText\`), and support accepting all recommended options or custom edits.
+3. For existing projects, preserve detected technologies and ask for explicit approval (\`--approve-changes\`) before changing frameworks, dependencies, or architecture.
+4. Once approved (\`pixelproof build --accept-recommended\` or \`--approve\`), follow \`.pixelproof/implementation-plan.md\` to build the frontend and verify with \`pixelproof check\`.`,
   },
   {
     id: "pixelproof-verify",

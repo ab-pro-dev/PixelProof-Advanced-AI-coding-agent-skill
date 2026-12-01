@@ -2,8 +2,15 @@
 
 All notable changes to PixelProof are documented in this file.
 
-## Unreleased — Smart Init
+## Unreleased — Smart Init, Phase 2–4
 
+- **Phase 4: Interactive & Persistent Build Configuration (`pixelproof build`, `/pixelproof build`, `pixelproof_build`):**
+  - Inspects existing architecture, dependencies, language, styling, component libraries, registered routes/sections, `design-spec.md`, and existing `.pixelproof/build-config.json` before any code generation.
+  - Generates context-aware stack recommendations tailored to project/reference complexity (rather than a single fixed stack), preserves existing project technologies unless `--approve-changes` is confirmed, persists `.pixelproof/build-config.json` (`schemas/build-config.schema.json`) + `.pixelproof/implementation-plan.md`, and supports resuming/editing or `--accept-recommended` / `--non-interactive`.
+- **Phase 3: Standardized Suggested Follow-ups (`src/core/followups.ts`, `pixelproof_followups`):**
+  - Consistent post-init summary (`initSummary`) and state-aware, non-auto-executing `followUps` catalog across all supported AI coding agents.
+- **Phase 2: Smart Reference Management (`pixelproof_image/stitch.py`, `capture.ts`, `discover.ts`):**
+  - Supports multi-section pages, nested folders, visual overlap alignment (`detect_vertical_overlap`), lossless stitching, wide composite flagging, Playwright `section`/`scrollY`/`anchor` capture, and dev server identity validation.
 - **Project-Root Screenshot Auto-Discovery (`pixelproof init` & `pixelproof_init` MCP tool):** Drop screenshots directly into an empty project root and run `/pixelproof init` (or `pixelproof init`) without explicit file paths.
 - **AI Semantic Classification Separation (`--dry-run` + `--classifications`):** Deterministic file operations stay separate from AI-assisted visual classification; supports route/id/group overrides and reports `uncertainClassifications` instead of silently guessing generic filenames.
 - **Safe Transactional Move/Rename & Rollback:** Safely moves confirmed project-root screenshots into `references/` preserving exact original bytes, resolves filename collisions without overwriting, and rolls back moved/created files on failure.

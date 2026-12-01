@@ -16,6 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { prepareBuildSession } from "../core/build-config.js";
 import { smartInitProject, type SmartClassificationInput } from "../core/init.js";
 import { discoverProject } from "../core/discover.js";
 import { runCheckWorkflow } from "../core/check.js";
@@ -83,6 +84,7 @@ Available Commands:
 
 Setup:
     discover         Auto-scan references/ screenshots and generate references.json
+    build            Inspect project, configure stack/plan (.pixelproof/build-config.json)
     analyze          Extract palette colors, theme, and section bands from reference images
     slice            Crop tall fullPage screenshots into readable strips for AI vision
     check            Single-call capture + compare --regions + progress check
@@ -922,6 +924,87 @@ Options:
   process.exit(exitCode);
 }
 
+function printBuildHelp(): void {
+  console.log(`Inspect project architecture and manage persistent build configuration (.pixelproof/build-config.json).
+
+Usage:
+  pixelproof build [options]
+
+Options:
+  --dir <path>             Target project directory (default: .)
+  --accept-recommended     Approve all context-aware recommended options non-interactively
+  --approve                Approve current/merged decisions and generate implementation-plan.md
+  --approve-changes        Approve framework, language, or styling changes in an existing project
+  --config-json <path>     JSON file containing custom build decisions
+  --edit <key=value>       Edit specific decision field (repeatable)
+  --reset                  Discard previous .pixelproof/build-config.json and re-evaluate
+  --non-interactive        Run non-interactively using supplied/recommended config
+  --help, -h               Show help for build command
+`);
+  process.exit(0);
+}
+
+function runBuildCommand(args: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args,
+      options: {
+        dir: { type: "string" },
+        "accept-recommended": { type: "boolean" },
+        approve: { type: "boolean" },
+        "approve-changes": { type: "boolean" },
+        "config-json": { type: "string" },
+        edit: { type: "string", multiple: true },
+        reset: { type: "boolean" },
+        "non-interactive": { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+  } catch (err: any) {
+    printUsageError(err?.message ?? String(err));
+  }
+
+  if (parsed.values.help) {
+    printBuildHelp();
+  }
+
+  let decisions: Record<string, any> | undefined;
+  if (parsed.values["config-json"]) {
+    try {
+      decisions = JSON.parse(fs.readFileSync(path.resolve(parsed.values["config-json"]), "utf8"));
+    } catch (err: any) {
+      printUsageError(`Failed to read --config-json: ${err?.message ?? String(err)}`);
+    }
+  }
+
+  let editMap: Record<string, any> | undefined;
+  if (Array.isArray(parsed.values.edit) && parsed.values.edit.length > 0) {
+    editMap = {};
+    for (const pair of parsed.values.edit) {
+      const eq = pair.indexOf("=");
+      if (eq <= 0) printUsageError(`Invalid --edit format '${pair}', expected key=value.`);
+      editMap[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+    }
+  }
+
+  const { exitCode, result } = prepareBuildSession({
+    dir: parsed.values.dir,
+    acceptRecommended: Boolean(parsed.values["accept-recommended"]),
+    approve: Boolean(parsed.values.approve),
+    approveChanges: Boolean(parsed.values["approve-changes"]),
+    decisions,
+    edit: editMap,
+    reset: Boolean(parsed.values.reset),
+    nonInteractive: Boolean(parsed.values["non-interactive"]),
+  });
+
+  console.log(JSON.stringify(result, null, 2));
+  process.exit(exitCode);
+}
+
 function printDiscoverHelp(): void {
   console.log(`Scan reference screenshots and automatically generate references.json.
 
@@ -1414,6 +1497,11 @@ async function main(): Promise<void> {
 
   if (firstArg === "slice") {
     await runSliceCommand(rawArgs.slice(1));
+    return;
+  }
+
+  if (firstArg === "build") {
+    runBuildCommand(rawArgs.slice(1));
     return;
   }
 

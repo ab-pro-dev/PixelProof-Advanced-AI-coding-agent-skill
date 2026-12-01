@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pixelproof.dev/schemas/build-config.schema.json",
+  "title": "PixelProof Build Configuration Schema",
+  "description": "Versioned persistent build configuration stored at .pixelproof/build-config.json.",
+  "type": "object",
+  "required": ["version", "approved", "mode", "decisions"],
+  "properties": {
+    "version": { "const": 1 },
+    "approved": { "type": "boolean" },
+    "approvedAt": { "type": "string" },
+    "mode": {
+      "type": "string",
+      "enum": ["existing_project", "greenfield"]
+    },
+    "detected": {
+      "type": "object",
+      "properties": {
+        "framework": { "type": ["string", "null"] },
+        "buildTool": { "type": ["string", "null"] },
+        "language": { "type": ["string", "null"] },
+        "styling": { "type": ["string", "null"] },
+        "componentLibraries": { "type": "array", "items": { "type": "string" } },
+        "packageManager": { "type": ["string", "null"] },
+        "routes": { "type": "array", "items": { "type": "string" } },
+        "referenceCount": { "type": "integer", "minimum": 0 },
+        "hasDesignSpec": { "type": "boolean" }
+      }
+    },
+    "decisions": {
+      "type": "object",
+      "required": [
+        "framework",
+        "buildTool",
+        "language",
+        "styling",
+        "componentStrategy",
+        "routingStrategy",
+        "responsiveDesign",
+        "animationLibrary",
+        "implementationScope",
+        "mockData",
+        "interactions",
+        "accessibility",
+        "verificationStrategy",
+        "accuracyTargets"
+      ],
+      "properties": {
+        "framework": { "type": "string", "minLength": 1 },
+        "buildTool": { "type": "string", "minLength": 1 },
+        "language": { "type": "string", "enum": ["typescript", "javascript"] },
+        "styling": { "type": "string", "minLength": 1 },
+        "componentStrategy": { "type": "string", "minLength": 1 },
+        "routingStrategy": { "type": "string", "minLength": 1 },
+        "responsiveDesign": { "type": "string", "minLength": 1 },
+        "animationLibrary": { "type": "string", "minLength": 1 },
+        "implementationScope": { "type": "string", "minLength": 1 },
+        "mockData": { "type": "string", "minLength": 1 },
+        "interactions": { "type": "string", "minLength": 1 },
+        "accessibility": { "type": "string", "minLength": 1 },
+        "verificationStrategy": { "type": "string", "minLength": 1 },
+        "accuracyTargets": {
+          "type": "object",
+          "required": ["maxDifferingPixelsPct", "maxIterations", "tolerance", "useSsim"],
+          "properties": {
+            "maxDifferingPixelsPct": { "type": "number", "minimum": 0, "maximum": 100 },
+            "maxIterations": { "type": "integer", "minimum": 1 },
+            "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
+            "useSsim": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "changeApprovals": {
+      "type": "object",
+      "properties": {
+        "frameworkChangeApproved": { "type": "boolean" },
+        "dependencyInstallApproved": { "type": "boolean" },
+        "architectureChangeApproved": { "type": "boolean" }
+      }
+    },
+    "completedSteps": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "planPath": { "type": "string" }
+  }
+}

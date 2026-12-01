@@ -104,6 +104,7 @@ describe("PixelProof MCP server & --mcp installer", () => {
       "pixelproof_check",
       "pixelproof_report",
       "pixelproof_followups",
+      "pixelproof_build",
     ]) {
       assert.ok(names.includes(expected), `Missing MCP tool: ${expected}`);
     }
