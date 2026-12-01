@@ -2,6 +2,13 @@
 
 All notable changes to PixelProof are documented in this file.
 
+## Unreleased — Smart Init
+
+- **Project-Root Screenshot Auto-Discovery (`pixelproof init` & `pixelproof_init` MCP tool):** Drop screenshots directly into an empty project root and run `/pixelproof init` (or `pixelproof init`) without explicit file paths.
+- **AI Semantic Classification Separation (`--dry-run` + `--classifications`):** Deterministic file operations stay separate from AI-assisted visual classification; supports route/id/group overrides and reports `uncertainClassifications` instead of silently guessing generic filenames.
+- **Safe Transactional Move/Rename & Rollback:** Safely moves confirmed project-root screenshots into `references/` preserving exact original bytes, resolves filename collisions without overwriting, and rolls back moved/created files on failure.
+- **SHA-256 Deduplication, Asset Guard & Idempotency:** Detects duplicate images by content hash (`duplicatesSkipped`), leaves likely app assets (`favicon`, `logo`, `<=128px` icons) untouched (`skippedAssets`), and makes repeated `pixelproof init` runs idempotent.
+
 ## v0.2.0
 
 Major agent usability and verification efficiency release:

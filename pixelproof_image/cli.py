@@ -249,6 +249,12 @@ def main(argv: list[str] | None = None) -> None:
         dest="dry_run",
         help="Return discovered manifest JSON without writing files.",
     )
+    discover_parser.add_argument(
+        "--classifications",
+        default=None,
+        dest="classifications_path",
+        help="Optional JSON file mapping filenames or relative paths to semantic {id, route, confidence, uncertain} overrides.",
+    )
 
     # 8. Analyze subcommand
     analyze_parser = subparsers.add_parser(
@@ -612,12 +618,34 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(0)
 
     if args.command == "discover":
+        classifications_map = None
+        if args.classifications_path:
+            try:
+                classifications_map = json.loads(Path(args.classifications_path).read_text(encoding="utf-8"))
+                if not isinstance(classifications_map, dict):
+                    classifications_map = None
+            except Exception as exc:
+                sys.stdout.write(
+                    json.dumps(
+                        {
+                            "status": "failed",
+                            "error": make_error(
+                                "manifest_invalid",
+                                f"Failed to read classifications JSON '{args.classifications_path}': {exc}",
+                            ),
+                        },
+                        indent=2,
+                    )
+                    + "\n"
+                )
+                sys.exit(1)
         res = discover_references(
             references_dir=args.references_dir,
             manifest_path=args.out_manifest,
             base_url=args.base_url,
             overwrite=args.overwrite,
             dry_run=args.dry_run,
+            classifications=classifications_map,
         )
         sys.stdout.write(json.dumps(res, indent=2) + "\n")
         sys.exit(0 if res.get("status") == "discovered" else 1)

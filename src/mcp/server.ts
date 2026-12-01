@@ -12,6 +12,8 @@ import * as readline from "node:readline";
 import { runCheckWorkflow } from "../core/check.js";
 import { checkEnvironment } from "../core/check-environment.js";
 import { discoverProject } from "../core/discover.js";
+import { evaluateProjectFollowUps } from "../core/followups.js";
+import { smartInitProject } from "../core/init.js";
 import { runPythonCli } from "../core/manifest.js";
 
 interface JsonRpcRequest {
@@ -41,6 +43,42 @@ const TOOL_DEFINITIONS = [
       type: "object",
       properties: {
         pythonCommand: { type: "string", description: "Python executable path or name." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pixelproof_init",
+    description:
+      "Smart-initialize PixelProof: auto-discover project-root screenshots (or import explicit paths), deduplicate via SHA-256, safely move/rename into references/, generate references.json + pixelproof.config.json, and slice tall fullPage screenshots.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dir: { type: "string", description: "Target project directory (default: .)." },
+        sources: { type: "array", items: { type: "string" }, description: "Optional explicit screenshot paths." },
+        classifications: {
+          type: "array",
+          description: "Optional AI semantic classifications per screenshot.",
+          items: {
+            type: "object",
+            required: ["source"],
+            properties: {
+              source: { type: "string" },
+              targetName: { type: "string" },
+              id: { type: "string" },
+              route: { type: "string" },
+              group: { type: "string" },
+              confidence: { type: "string", enum: ["high", "medium", "low"] },
+              uncertain: { type: "boolean" },
+              reason: { type: "string" },
+            },
+          },
+        },
+        copyRootImages: { type: "boolean", description: "Copy root screenshots instead of moving them." },
+        baseUrl: { type: "string", description: "Explicit localhost base URL." },
+        overwrite: { type: "boolean" },
+        dryRun: { type: "boolean", description: "Preview discovery, hashes, skipped assets, and uncertain items without moving files." },
+        pythonCommand: { type: "string" },
       },
       additionalProperties: false,
     },
@@ -150,6 +188,18 @@ const TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "pixelproof_followups",
+    description:
+      "Evaluate current project state (references, design-spec, implementation, verification iterations) and return standardized summary & non-auto-executing next actions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dir: { type: "string", description: "Project directory (default: .)." },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function sendMessage(msg: Record<string, any>): void {
@@ -207,6 +257,20 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<any>> = {
       pythonCmd: typeof args?.pythonCommand === "string" ? args.pythonCommand : undefined,
     });
     return toolJsonResponse(report, !report.allRequiredPassed);
+  },
+
+  pixelproof_init: async (args) => {
+    const { exitCode, result } = await smartInitProject({
+      dir: args?.dir,
+      sources: Array.isArray(args?.sources) ? args.sources : undefined,
+      classifications: Array.isArray(args?.classifications) ? args.classifications : undefined,
+      copyRootImages: Boolean(args?.copyRootImages),
+      baseUrl: args?.baseUrl,
+      overwrite: Boolean(args?.overwrite),
+      dryRun: Boolean(args?.dryRun),
+      pythonCommand: args?.pythonCommand,
+    });
+    return toolJsonResponse(result, exitCode !== 0);
   },
 
   pixelproof_discover: async (args) => {
@@ -334,6 +398,11 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<any>> = {
     });
     const payload = res.parsedJson ?? { status: "failed", error: res.error };
     return toolJsonResponse(payload, res.exitCode !== 0 || res.status === "failed");
+  },
+
+  pixelproof_followups: async (args) => {
+    const dir = typeof args?.dir === "string" && args.dir.trim() ? args.dir : ".";
+    return toolJsonResponse(evaluateProjectFollowUps(dir), false);
   },
 };
 

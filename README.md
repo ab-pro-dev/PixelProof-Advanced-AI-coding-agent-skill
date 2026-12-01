@@ -86,7 +86,8 @@ pixelproof install-skill --agent codex         # AGENTS.md + .agents/skills/ & w
 ```
 
 Once installed, type `/pixelproof init`, `/pixelproof verify`, or `/pixelproof` directly in Antigravity, Claude Code, or Cursor:
-- **Direct import:** `/pixelproof init /path/to/screenshot.png` imports screenshots, builds `references.json`, and slices tall pages automatically.
+- **Smart Init from project root:** Place one or more screenshots straight into an empty project folder and run `/pixelproof init` (or `pixelproof init`). PixelProof auto-discovers screenshots (`--dry-run` previews hashes/dimensions without moving files), skips app icons/logos, deduplicates by SHA-256, applies optional AI semantic classifications (`--classifications <json>`), safely moves/renames confirmed images into `references/` with rollback on failure, writes `references.json` + `pixelproof.config.json`, and slices tall pages into `.pixelproof/slices/`.
+- **Direct import:** `/pixelproof init /path/to/screenshot.png` copies external screenshots cleanly, builds `references.json`, and slices tall pages automatically.
 - **2-step drop:** `/pixelproof init` creates `references/`, then drop screenshots into `references/` and run `/pixelproof` (`pixelproof check` auto-syncs starter placeholders and auto-detects live localhost dev ports like `5173`, `3000`, `4321`, `8080`, `4173`, `8000`, `4200`).
 - **1-message start:** Attach/paste a screenshot in chat with `/pixelproof build this UI` and the agent handles `init`, analysis, slicing, build, and verification for you.
 

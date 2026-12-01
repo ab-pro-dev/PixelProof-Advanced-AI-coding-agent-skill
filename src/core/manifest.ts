@@ -31,6 +31,16 @@ export interface ValidManifestResult {
     route: string;
     captureType: string;
     selector?: string;
+    pageId?: string;
+    sectionId?: string;
+    sectionOrder?: number;
+    parentId?: string;
+    scrollY?: number;
+    anchor?: string;
+    viewportState?: string;
+    sourceKind?: string;
+    confidence?: string;
+    cropRegion?: { x: number; y: number; width: number; height: number };
     viewport: { width: number; height: number };
     deviceScaleFactor?: number;
     image: string;

@@ -240,21 +240,23 @@ def validate_manifest(manifest_path: Union[str, os.PathLike]) -> dict[str, Any]:
         else:
             has_valid_route = True
 
-        # captureType check ("viewport", "fullPage", or "selector")
+        # captureType check ("viewport", "fullPage", "selector", or "section")
         capture_type = ref.get("captureType")
         has_valid_capture_type = False
         selector_val = ref.get("selector")
+        scroll_y_val = ref.get("scrollY")
+        anchor_val = ref.get("anchor")
         if "captureType" not in ref:
             errors.append({
                 "code": "missing_field",
                 "path": f"{prefix}.captureType",
                 "message": "Field 'captureType' is required",
             })
-        elif capture_type not in ("viewport", "fullPage", "selector"):
+        elif capture_type not in ("viewport", "fullPage", "selector", "section"):
             errors.append({
                 "code": "invalid_capture_type",
                 "path": f"{prefix}.captureType",
-                "message": f"captureType must be 'viewport', 'fullPage', or 'selector', got {capture_type!r}",
+                "message": f"captureType must be 'viewport', 'fullPage', 'selector', or 'section', got {capture_type!r}",
             })
         else:
             has_valid_capture_type = True
@@ -266,6 +268,27 @@ def validate_manifest(manifest_path: Union[str, os.PathLike]) -> dict[str, Any]:
                         "message": "Field 'selector' must be a non-empty CSS selector string when captureType is 'selector'",
                     })
                     has_valid_capture_type = False
+            if scroll_y_val is not None:
+                if isinstance(scroll_y_val, bool) or not isinstance(scroll_y_val, int) or scroll_y_val < 0:
+                    errors.append({
+                        "code": "invalid_viewport",
+                        "path": f"{prefix}.scrollY",
+                        "message": f"scrollY must be a non-negative integer, got {scroll_y_val!r}",
+                    })
+            if "sectionOrder" in ref:
+                so = ref["sectionOrder"]
+                if isinstance(so, bool) or not isinstance(so, int) or so < 0:
+                    errors.append({
+                        "code": "invalid_type",
+                        "path": f"{prefix}.sectionOrder",
+                        "message": f"sectionOrder must be a non-negative integer, got {so!r}",
+                    })
+            if "anchor" in ref and (not isinstance(anchor_val, str) or not anchor_val.strip()):
+                errors.append({
+                    "code": "invalid_type",
+                    "path": f"{prefix}.anchor",
+                    "message": "anchor must be a non-empty selector or element anchor string",
+                })
 
         # viewport check
         viewport = ref.get("viewport")
@@ -396,7 +419,7 @@ def validate_manifest(manifest_path: Union[str, os.PathLike]) -> dict[str, Any]:
                     if has_valid_viewport and has_valid_scale and has_valid_capture_type:
                         exp_w = round(valid_width * scale_factor)
                         exp_h = round(valid_height * scale_factor)
-                        if capture_type == "viewport":
+                        if capture_type == "viewport" or (capture_type == "section" and not selector_val):
                             if img_size.width != exp_w or img_size.height != exp_h:
                                 errors.append({
                                     "code": "image_size_mismatch",

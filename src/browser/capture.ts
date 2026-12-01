@@ -30,7 +30,7 @@ import { chromium, type Browser } from "playwright";
 import { makeError } from "../core/hints.js";
 
 export type WaitUntilStrategy = "load" | "domcontentloaded" | "networkidle";
-export type CaptureType = "viewport" | "fullPage" | "selector";
+export type CaptureType = "viewport" | "fullPage" | "selector" | "section";
 export type ColorScheme = "light" | "dark" | "no-preference";
 export type ReducedMotion = "reduce" | "no-preference";
 
@@ -72,7 +72,9 @@ export interface CaptureOptions {
   outputPath: string;
   viewport: Viewport;
   captureType?: CaptureType; // default "viewport"
-  captureSelector?: string; // CSS selector when captureType === "selector"
+  captureSelector?: string; // CSS selector when captureType === "selector" or "section"
+  scrollY?: number; // vertical scroll offset in CSS px for section/scroll capture
+  anchor?: string; // CSS selector or #anchor to scroll into view before capture
   deviceScaleFactor?: number; // default 1
   timeoutMs?: number; // default 30000
   allowExternal?: boolean; // default false (AGENT PROPOSAL)
@@ -323,14 +325,14 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
     const readyEndTime = performance.now();
     const readyAfterMs = Math.round(readyEndTime - navEndTime);
 
-    // 7. Capture screenshot (viewport, fullPage, or selector) with deterministic options
+    // 7. Capture screenshot (viewport, fullPage, selector, or section) with deterministic options
     const elapsedBeforeShot = performance.now() - startTime;
     const shotRemainingMs = Math.max(1, timeoutMs - elapsedBeforeShot);
     const captureType: CaptureType = options.captureType ?? "viewport";
+    const targetSel = options.captureSelector?.trim();
 
     try {
-      if (captureType === "selector") {
-        const targetSel = options.captureSelector?.trim();
+      if (captureType === "selector" || (captureType === "section" && targetSel)) {
         if (!targetSel) {
           return {
             status: "failed",
@@ -358,6 +360,29 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
           caret: disableAnimations ? "hide" : "initial",
         });
       } else {
+        const anchorSel = options.anchor?.trim();
+        if (typeof options.scrollY === "number" && options.scrollY > 0) {
+          await page.evaluate(async (y: number) => {
+            window.scrollTo({ top: y, left: 0, behavior: "instant" as ScrollBehavior });
+            await new Promise((r) => requestAnimationFrame(() => r(null)));
+          }, options.scrollY);
+        } else if (anchorSel) {
+          const anchorLocator = page.locator(anchorSel).first();
+          try {
+            await anchorLocator.waitFor({ state: "visible", timeout: shotRemainingMs });
+            await anchorLocator.scrollIntoViewIfNeeded({ timeout: shotRemainingMs });
+            await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+          } catch (anchorErr: any) {
+            return {
+              status: "failed",
+              error: makeError(
+                "selector_not_found",
+                `Anchor '${anchorSel}' did not become visible: ${anchorErr?.message ?? String(anchorErr)}`
+              ),
+              url: options.url,
+            };
+          }
+        }
         await page.screenshot({
           path: resolvedOutPath,
           fullPage: captureType === "fullPage",

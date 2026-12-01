@@ -96,14 +96,30 @@ describe("PixelProof MCP server & --mcp installer", () => {
     const names = list.result.tools.map((t: any) => t.name);
     for (const expected of [
       "pixelproof_doctor",
+      "pixelproof_init",
       "pixelproof_discover",
       "pixelproof_analyze",
+      "pixelproof_slice",
       "pixelproof_inspect",
       "pixelproof_check",
       "pixelproof_report",
+      "pixelproof_followups",
     ]) {
       assert.ok(names.includes(expected), `Missing MCP tool: ${expected}`);
     }
+
+    const dryInitDir = fs.mkdtempSync(path.join(tmpdir(), "pixelproof-mcp-init-"));
+    const pyInit = `from PIL import Image; Image.new('RGB', (320, 240), 'green').save(${JSON.stringify(path.join(dryInitDir, "pricing.png"))})`;
+    assert.equal(spawnSync("python", ["-c", pyInit]).status, 0);
+    const mcpInit = await client.request("tools/call", {
+      name: "pixelproof_init",
+      arguments: { dir: dryInitDir, dryRun: true },
+    });
+    const mcpInitDoc = JSON.parse(mcpInit.result.content[0].text);
+    assert.equal(mcpInitDoc.status, "planned");
+    assert.equal(mcpInitDoc.plan.imports.length, 1);
+    assert.equal(mcpInitDoc.plan.imports[0].target, "references/pricing.png");
+    fs.rmSync(dryInitDir, { recursive: true, force: true });
 
     const disc = await client.request("tools/call", {
       name: "pixelproof_discover",

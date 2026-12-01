@@ -16,7 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { initProject, hasReferenceImages, ensureConfigFile, importReferenceImages } from "../core/init.js";
+import { smartInitProject, type SmartClassificationInput } from "../core/init.js";
 import { discoverProject } from "../core/discover.js";
 import { runCheckWorkflow } from "../core/check.js";
 import { loadConfig } from "../core/config.js";
@@ -853,6 +853,9 @@ async function runInit(args: string[]): Promise<void> {
       dir: { type: "string" },
       from: { type: "string", multiple: true },
       "base-url": { type: "string" },
+      classifications: { type: "string" },
+      "dry-run": { type: "boolean" },
+      copy: { type: "boolean" },
       overwrite: { type: "boolean" },
       python: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -861,63 +864,62 @@ async function runInit(args: string[]): Promise<void> {
     printUsageError(err.message);
   }
   if (parsed.values.help) {
-    console.log("Usage: pixelproof init [screenshot_paths...] [--from PATH] [--dir DIR] [--base-url URL] [--overwrite] [--python CMD]\nImports screenshot files (if passed) and auto-discovers references/ into references.json, or creates starter files if empty.");
+    console.log(`Usage: pixelproof init [screenshot_paths...] [options]
+
+Auto-discovers screenshots in the project root (or imports explicit paths),
+deduplicates by SHA-256, moves/renames confirmed references into references/,
+generates references.json + pixelproof.config.json, and slices tall pages.
+
+Options:
+  --from <path>             Import specific screenshot path(s) (repeatable)
+  --dir <path>              Target project directory (default: .)
+  --base-url <url>          Override detected localhost baseUrl
+  --classifications <path>  JSON file with AI semantic {source, targetName, route, group, confidence, uncertain}
+  --dry-run                 Preview discovery, hashes, skipped assets, and uncertain items without moving files
+  --copy                    Copy project-root screenshots instead of moving them
+  --overwrite               Overwrite existing references.json / config / targets
+  --python <cmd>            Python executable command or path (default: python)
+  --help, -h                Show help for init command`);
     process.exit(0);
   }
 
-  const targetDir = parsed.values.dir ?? ".";
+  let classifications: SmartClassificationInput[] | undefined;
+  if (parsed.values.classifications) {
+    try {
+      const rawCls = JSON.parse(fs.readFileSync(path.resolve(parsed.values.classifications), "utf8"));
+      if (Array.isArray(rawCls)) {
+        classifications = rawCls;
+      } else if (rawCls && typeof rawCls === "object") {
+        classifications = Object.entries(rawCls).map(([source, val]: [string, any]) => ({
+          source,
+          ...(val && typeof val === "object" ? val : {}),
+        }));
+      } else {
+        printUsageError("Invalid --classifications JSON: expected an array or object.");
+      }
+    } catch (err: any) {
+      printUsageError(`Failed to read --classifications JSON: ${err?.message ?? String(err)}`);
+    }
+  }
+
   const sources = [
     ...(parsed.positionals ?? []),
     ...(Array.isArray(parsed.values.from) ? parsed.values.from : []),
   ];
 
-  let importedFiles: string[] | undefined;
-  if (sources.length > 0) {
-    const imp = importReferenceImages(targetDir, sources, Boolean(parsed.values.overwrite));
-    if (imp.status === "failed") {
-      console.log(JSON.stringify(imp, null, 2));
-      process.exit(1);
-    }
-    importedFiles = imp.importedFiles;
-  }
+  const { exitCode, result } = await smartInitProject({
+    dir: parsed.values.dir,
+    sources,
+    classifications,
+    copyRootImages: Boolean(parsed.values.copy),
+    baseUrl: parsed.values["base-url"],
+    overwrite: Boolean(parsed.values.overwrite),
+    dryRun: Boolean(parsed.values["dry-run"]),
+    pythonCommand: parsed.values.python,
+  });
 
-  if (sources.length > 0 || hasReferenceImages(targetDir)) {
-    const configRes = ensureConfigFile(targetDir, Boolean(parsed.values.overwrite));
-    if (configRes.status === "failed") {
-      console.log(JSON.stringify(configRes, null, 2));
-      process.exit(1);
-    }
-    const { exitCode, result } = await discoverProject({
-      dir: targetDir,
-      baseUrl: parsed.values["base-url"],
-      overwrite: Boolean(parsed.values.overwrite),
-      pythonCommand: parsed.values.python,
-    });
-    if (result.status === "discovered") {
-      const createdFiles = [...(importedFiles ?? []), "references.json"];
-      if (configRes.status === "created") createdFiles.push("pixelproof.config.json");
-      const outDoc: Record<string, any> = {
-        status: "created",
-        mode: importedFiles ? "imported_and_discovered" : "auto_discovered",
-        directory: path.resolve(targetDir),
-        createdFiles,
-        referenceCount: result.referenceCount,
-        baseUrlSource: result.baseUrlSource,
-        manifest: result.manifest,
-      };
-      if (result.slices) {
-        outDoc.slices = result.slices;
-      }
-      console.log(JSON.stringify(outDoc, null, 2));
-      process.exit(0);
-    }
-    console.log(JSON.stringify(result, null, 2));
-    process.exit(exitCode || 1);
-  }
-
-  const result = initProject(parsed.values.dir, parsed.values.overwrite);
   console.log(JSON.stringify(result, null, 2));
-  process.exit(result.status === "created" ? 0 : 1);
+  process.exit(exitCode);
 }
 
 function printDiscoverHelp(): void {

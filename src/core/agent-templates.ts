@@ -48,9 +48,10 @@ Requested subcommand or context: \`$ARGUMENTS\`
 ## Subcommand Routing
 - If \`$ARGUMENTS\` starts with \`init\`:
   1. Run \`pixelproof doctor\` to verify Node, Python, Pillow, NumPy, and Chromium readiness.
-  2. Parse any screenshot file paths included after \`init\` (or check \`references/\` if already present). Run \`pixelproof init [paths...]\` — this creates \`references/\`, copies imported screenshots in cleanly, generates \`pixelproof.config.json\` + \`references.json\`, detects \`fullPage\` tall pages, and slices tall images into \`.pixelproof/slices/\` automatically.
-  3. If screenshots are present in \`references/\`, run \`pixelproof inspect --project .\`, \`pixelproof analyze --manifest references.json --markdown\`, and \`pixelproof validate --manifest references.json\`. If \`references/\` is still empty after starter init, tell the user they can now drop screenshot(s) into \`references/\` and run \`/pixelproof\`.
-  4. If \`.pixelproof/slices/\` contains cropped strips, inspect those slices so every word and detail is razor-sharp.
+  2. Run \`pixelproof init --dry-run [paths...]\` (or MCP \`pixelproof_init\` with \`dryRun: true\`) first to discover any screenshots placed in the project root or \`references/\`, detect SHA-256 duplicates, filter out likely app assets (\`favicon\`, \`logo\`, small icons), and inspect dimensions/tall \`fullPage\` candidates without moving files yet.
+  3. Visually inspect the discovered candidate screenshots (and run \`pixelproof analyze\` / temporary \`pixelproof slice\` on tall pages if needed) to classify page types, routes, multi-page groupings, and clean target filenames. If any screenshot's page type or route is ambiguous, mark it \`uncertain: true\` and report it clearly to the user instead of silently guessing.
+  4. Apply confirmed classifications via \`pixelproof init --classifications <json>\` (or MCP \`pixelproof_init\`) to transactionally move & rename screenshots into \`references/\`, generate \`references.json\` + \`pixelproof.config.json\`, and slice tall pages into \`.pixelproof/slices/\`.
+  5. Do **not** begin frontend implementation during \`init\` — present the standardized post-init summary (\`initSummary\`: status, discovered/imported counts, pages & sections, routes, project state, and any uncertain/skipped/duplicate issues) followed by the context-aware \`followUps\` options (use a native selectable prompt if your agent UI supports it, otherwise display \`followUps.numberedText\`). Never auto-execute any follow-up without explicit user choice.
 - If \`$ARGUMENTS\` starts with \`verify\` or \`check\`:
   1. Confirm the local dev server is running (connect-only, localhost only; \`pixelproof check\` auto-detects live ports like \`5173\`/\`3000\`/\`4321\`/\`8080\` when needed).
   2. Run \`pixelproof check --manifest references.json --out .pixelproof\` (auto-syncs placeholder manifests if screenshots were added to \`references/\`, captures, compares regions, tracks progress, and writes \`run_summary.json\`).
@@ -73,8 +74,15 @@ Requested subcommand or context: \`$ARGUMENTS\`
 Initialize PixelProof in the target project directory (\`$ARGUMENTS\` or \`.\` if omitted):
 
 1. Run \`pixelproof doctor\` to verify Node >= 20, Python >= 3.12, Pillow, NumPy, and Playwright Chromium.
-2. Check \`$ARGUMENTS\`: if screenshot paths are provided (or attached by the user), pass them straight to \`pixelproof init <path1> [path2...]\`. Otherwise run \`pixelproof init\` in the project root. This automatically creates \`references/\`, copies any imported screenshots in, writes \`references.json\` + \`pixelproof.config.json\`, tags tall pages as \`fullPage\`, and generates readable \`.pixelproof/slices/\`.
-3. If \`references/\` already contains screenshot images, run \`pixelproof inspect --project .\`, \`pixelproof analyze --manifest references.json --markdown\`, and \`pixelproof validate --manifest references.json\`, and inspect any \`.pixelproof/slices/\` strips. If \`references/\` is still empty, tell the user to drop their screenshot(s) into \`references/\` and reply with \`/pixelproof\` (no manual flags needed).`,
+2. Run \`pixelproof init --dry-run\` (with any explicit paths from \`$ARGUMENTS\` if provided) or MCP \`pixelproof_init\` (\`dryRun: true\`) to discover screenshots in the project root or \`references/\`, check SHA-256 duplicates, and skip likely app assets without moving files yet.
+3. Visually inspect the candidate screenshots (and run \`pixelproof analyze\` / \`pixelproof slice\` on tall pages when helpful) to determine semantic page types, routes, multi-page groupings, and clean filenames. Report any uncertain page classifications explicitly instead of silently guessing.
+4. Execute \`pixelproof init --classifications <json>\` (or MCP \`pixelproof_init\` with \`classifications\`) to safely move & rename confirmed screenshots into \`references/\`, write \`references.json\` + \`pixelproof.config.json\`, and generate \`.pixelproof/slices/\`.
+5. Run \`pixelproof validate --manifest references.json\` and present a consistent post-init summary containing:
+   - Initialization status & discovered/imported reference counts
+   - Detected pages, sections, and registered routes
+   - Current project state (\`initSummary.projectState\`)
+   - Any reference issues, skipped assets, duplicates, or uncertain classifications
+   - Context-aware recommended next actions from \`followUps\` (render via native selectable UI if supported, or display \`followUps.numberedText\` as numbered choices with commands/prompts). **Never auto-execute follow-up actions or begin frontend code implementation during \`init\`.**`,
   },
   {
     id: "pixelproof-verify",

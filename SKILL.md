@@ -35,9 +35,10 @@ Do not activate PixelProof for backend-only tasks, non-visual refactorings, or p
 ## 3. The Mandatory Workflow
 
 Follow the §5 execution workflow in order:
-- **Step 01: Register the references** — BUILT (`pixelproof init`, `pixelproof discover`, `pixelproof slice`, `pixelproof validate`):
-  - **1-Step Path Import:** Run `pixelproof init <path1> [path2...]` to create `references/`, copy screenshots cleanly, auto-detect dimensions/routes/`fullPage`, slice tall screenshots into `.pixelproof/slices/`, and generate `references.json`.
-  - **Init + Drop Sync (or 1-Message Chat Start):** If the user ran `pixelproof init` first and dropped images into `references/` afterward (or attached images directly in chat), run `pixelproof discover --overwrite` (or let `pixelproof check` auto-sync starter placeholders) so `references.json` and `.pixelproof/slices/` stay synced automatically.
+- **Step 01: Register the references (Smart Init)** — BUILT (`pixelproof init`, `pixelproof discover`, `pixelproof slice`, `pixelproof validate`, MCP `pixelproof_init`):
+  - **Project-Root Auto-Discovery (`pixelproof init` / `/pixelproof init`):** Drop screenshots directly in the project root and run `pixelproof init --dry-run` (or MCP `pixelproof_init` with `dryRun: true`) first. Visually inspect candidates, classify page types/routes/groups, mark ambiguous pages `uncertain: true`, and apply via `pixelproof init --classifications <json>` to transactionally move & rename confirmed screenshots into `references/`, deduplicate by SHA-256, preserve original quality, slice tall pages into `.pixelproof/slices/`, and write `references.json` + `pixelproof.config.json`.
+  - **Explicit Paths & Idempotency:** `pixelproof init <path1> [path2...]` copies external paths cleanly; re-running `pixelproof init` on an already-initialized project is idempotent. **Never begin frontend implementation during `init`.**
+  - **Standardized Post-Init Summary & Follow-ups:** After `init`, always present `initSummary` (status, discovered/imported counts, pages/sections, routes, project state, issues/uncertainties) and context-aware `followUps` (native selectable UI when supported, otherwise numbered choices from `followUps.numberedText`). Never auto-execute follow-up actions without explicit user choice.
 - **Step 02: Inspect the project** — BUILT (`pixelproof inspect`); token/route extractors (NOT BUILT YET).
 - **Step 03: Analyze the visual design** — BUILT (`pixelproof analyze`): Run `pixelproof analyze --manifest references.json --markdown` to extract exact background/palette hex colors and layout section bands before writing `design-spec.md`.
 - **Step 04: Implement the pages** — Agent step editing code; template scaffolders (NOT BUILT YET).

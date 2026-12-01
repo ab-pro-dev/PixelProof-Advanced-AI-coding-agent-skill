@@ -19,6 +19,12 @@
         "baseUrl": {
           "type": "string",
           "pattern": "^https?://"
+        },
+        "expectedTitle": {
+          "type": "string"
+        },
+        "expectedMarker": {
+          "type": "string"
         }
       }
     },
@@ -43,11 +49,57 @@
           },
           "captureType": {
             "type": "string",
-            "enum": ["viewport", "fullPage", "selector"]
+            "enum": ["viewport", "fullPage", "selector", "section"]
           },
           "selector": {
             "type": "string",
             "minLength": 1
+          },
+          "pageId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "sectionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "sectionOrder": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parentId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "scrollY": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "anchor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "viewportState": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": ["page", "fullPage", "section", "slice", "composite", "viewportState"]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": ["high", "medium", "low"]
+          },
+          "cropRegion": {
+            "type": "object",
+            "required": ["x", "y", "width", "height"],
+            "properties": {
+              "x": { "type": "integer", "minimum": 0 },
+              "y": { "type": "integer", "minimum": 0 },
+              "width": { "type": "integer", "minimum": 1 },
+              "height": { "type": "integer", "minimum": 1 }
+            }
           },
           "viewport": {
             "type": "object",

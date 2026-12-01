@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { captureFromManifest } from "../browser/capture-manifest.js";
 import type { WaitUntilStrategy } from "../browser/capture.js";
 import { discoverProject, resolveEffectiveBaseUrl } from "./discover.js";
+import { evaluateProjectFollowUps } from "./followups.js";
 import { makeError } from "./hints.js";
 import { listReferenceImages } from "./init.js";
 import { runPythonCli } from "./manifest.js";
@@ -181,6 +182,19 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
 
   // 0.5. Auto-detect live localhost dev server port when default port isn't open
   const resolvedBase = await resolveEffectiveBaseUrl(manifestPath, options.baseUrl);
+  if (resolvedBase.source === "rejected") {
+    return {
+      exitCode: 1,
+      result: {
+        status: "failed",
+        error: makeError(
+          "navigation_failed",
+          "Auto-detected localhost port(s) belong to an unrelated application; pass --base-url explicitly or start this project's dev server."
+        ),
+        rejectedPorts: resolvedBase.rejectedPorts,
+      },
+    };
+  }
 
   // 1. Capture live screenshots from localhost (overwrite final/ per loop)
   const captureRes = await captureFromManifest({
@@ -299,6 +313,7 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
   }
 
   const overallOk = captureRes.failed === 0 && (iterateRes.failedReferences ?? 0) === 0;
+  const followUpReport = evaluateProjectFollowUps(path.dirname(manifestPath));
   return {
     exitCode: overallOk ? 0 : 1,
     result: {
@@ -319,6 +334,7 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
       references: iterateRes.references,
       summaryPath,
       statePath,
+      followUps: followUpReport.followUps,
     },
   };
 }

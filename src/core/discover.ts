@@ -6,7 +6,9 @@
  */
 
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as net from "node:net";
+import * as os from "node:os";
 import * as path from "node:path";
 import { makeError } from "./hints.js";
 import { runPythonCli } from "./manifest.js";
@@ -21,6 +23,7 @@ export interface DiscoverOptions {
   baseUrl?: string;
   overwrite?: boolean;
   dryRun?: boolean;
+  classifications?: Record<string, any>;
   pythonCommand?: string;
 }
 
@@ -63,12 +66,165 @@ function inferFrameworkPort(projectDir: string): number | null {
   return null;
 }
 
-export async function findActiveLocalhostUrl(): Promise<string | null> {
+const GENERIC_HTML_TITLES = new Set([
+  "vite app",
+  "vite + react",
+  "vite + react + ts",
+  "react app",
+  "create next app",
+  "document",
+  "welcome",
+]);
+
+interface ProjectIdentityHints {
+  framework: string | null;
+  expectedTitle?: string;
+  expectedMarker?: string;
+}
+
+function readProjectIdentityHints(projectDir: string, manifestProject?: any): ProjectIdentityHints {
+  let framework: string | null = null;
+  const pkgPath = path.join(projectDir, "package.json");
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+      if ("vite" in deps) framework = "vite";
+      else if ("next" in deps) framework = "next";
+      else if ("astro" in deps) framework = "astro";
+      else if ("@angular/core" in deps) framework = "angular";
+      else if ("nuxt" in deps) framework = "nuxt";
+    } catch {
+      // ignore invalid package.json
+    }
+  }
+
+  let expectedTitle: string | undefined =
+    typeof manifestProject?.expectedTitle === "string" && manifestProject.expectedTitle.trim()
+      ? manifestProject.expectedTitle.trim()
+      : undefined;
+  if (!expectedTitle) {
+    for (const relHtml of ["index.html", path.join("public", "index.html")]) {
+      const p = path.join(projectDir, relHtml);
+      if (!fs.existsSync(p)) continue;
+      try {
+        const html = fs.readFileSync(p, "utf8").slice(0, 8192);
+        const m = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+        const title = m?.[1]?.trim();
+        if (title && !GENERIC_HTML_TITLES.has(title.toLowerCase())) {
+          expectedTitle = title;
+          break;
+        }
+      } catch {
+        // ignore unreadable html
+      }
+    }
+  }
+
+  const expectedMarker =
+    typeof manifestProject?.expectedMarker === "string" && manifestProject.expectedMarker.trim()
+      ? manifestProject.expectedMarker.trim()
+      : undefined;
+
+  return { framework, expectedTitle, expectedMarker };
+}
+
+function fetchLocalHttpProbe(
+  targetUrl: string,
+  timeoutMs = 1000
+): Promise<{ ok: boolean; statusCode: number; body: string }> {
+  return new Promise((resolve) => {
+    const req = http.get(targetUrl, { timeout: timeoutMs }, (res) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on("data", (chunk: Buffer) => {
+        if (total < 32768) {
+          chunks.push(chunk);
+          total += chunk.length;
+        }
+      });
+      res.on("end", () => {
+        resolve({
+          ok: (res.statusCode ?? 500) < 500,
+          statusCode: res.statusCode ?? 0,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+      });
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      resolve({ ok: false, statusCode: 0, body: "" });
+    });
+    req.on("error", () => {
+      resolve({ ok: false, statusCode: 0, body: "" });
+    });
+  });
+}
+
+export async function validateDevServerCandidate(
+  candidateUrl: string,
+  hints: ProjectIdentityHints
+): Promise<{ valid: boolean; reason?: string }> {
+  const probe = await fetchLocalHttpProbe(candidateUrl);
+  if (!probe.ok) {
+    return { valid: false, reason: `HTTP status ${probe.statusCode || "unreachable"}` };
+  }
+
+  if (hints.expectedMarker && !probe.body.includes(hints.expectedMarker)) {
+    return {
+      valid: false,
+      reason: `Response missing expected project marker '${hints.expectedMarker}'`,
+    };
+  }
+
+  if (hints.expectedTitle) {
+    const m = probe.body.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const actualTitle = m?.[1]?.trim();
+    if (actualTitle && actualTitle.toLowerCase() !== hints.expectedTitle.toLowerCase()) {
+      return {
+        valid: false,
+        reason: `HTML <title> '${actualTitle}' does not match project title '${hints.expectedTitle}'`,
+      };
+    }
+  }
+
+  if (hints.framework && hints.framework !== "vite" && probe.body.includes("/@vite/client")) {
+    return {
+      valid: false,
+      reason: `Detected Vite dev server while project expects '${hints.framework}'`,
+    };
+  }
+  if (hints.framework === "vite" && probe.body.includes("/_next/")) {
+    return {
+      valid: false,
+      reason: "Detected Next.js dev server while project expects 'vite'",
+    };
+  }
+
+  return { valid: true };
+}
+
+export async function findActiveLocalhostUrl(
+  hints?: ProjectIdentityHints
+): Promise<{ url: string | null; rejectedPorts: Array<{ baseUrl: string; reason: string }> }> {
   const probes = await Promise.all(
     COMMON_DEV_PORTS.map(async (port) => ({ port, open: await isPortListening(port) }))
   );
-  const active = probes.find((p) => p.open);
-  return active ? `http://127.0.0.1:${active.port}` : null;
+  const openPorts = probes.filter((p) => p.open);
+  const rejectedPorts: Array<{ baseUrl: string; reason: string }> = [];
+
+  for (const p of openPorts) {
+    const candidate = `http://127.0.0.1:${p.port}`;
+    if (!hints || (!hints.expectedTitle && !hints.expectedMarker && !hints.framework)) {
+      return { url: candidate, rejectedPorts };
+    }
+    const check = await validateDevServerCandidate(candidate, hints);
+    if (check.valid) {
+      return { url: candidate, rejectedPorts };
+    }
+    rejectedPorts.push({ baseUrl: candidate, reason: check.reason ?? "Unrelated application" });
+  }
+  return { url: null, rejectedPorts };
 }
 
 export async function resolveEffectiveBaseUrl(
@@ -76,15 +232,19 @@ export async function resolveEffectiveBaseUrl(
   explicitBaseUrl?: string
 ): Promise<{
   baseUrl?: string;
-  source: "flag" | "manifest" | "active_port" | "missing";
+  source: "flag" | "manifest" | "active_port" | "rejected" | "missing";
+  rejectedPorts?: Array<{ baseUrl: string; reason: string }>;
 }> {
   if (typeof explicitBaseUrl === "string" && explicitBaseUrl.trim().length > 0) {
     return { baseUrl: explicitBaseUrl.trim(), source: "flag" };
   }
 
   let configured: string | undefined;
+  let manifestProject: any;
+  const projectDir = path.dirname(path.resolve(manifestPath));
   try {
     const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    manifestProject = raw?.project;
     if (typeof raw?.project?.baseUrl === "string" && raw.project.baseUrl.trim().length > 0) {
       configured = raw.project.baseUrl.trim();
     }
@@ -92,10 +252,15 @@ export async function resolveEffectiveBaseUrl(
     return { baseUrl: undefined, source: "missing" };
   }
 
+  const hints = readProjectIdentityHints(projectDir, manifestProject);
+
   if (!configured) {
-    const active = await findActiveLocalhostUrl();
-    return active
-      ? { baseUrl: active, source: "active_port" }
+    const active = await findActiveLocalhostUrl(hints);
+    if (active.url) {
+      return { baseUrl: active.url, source: "active_port", rejectedPorts: active.rejectedPorts };
+    }
+    return active.rejectedPorts.length > 0
+      ? { baseUrl: undefined, source: "rejected", rejectedPorts: active.rejectedPorts }
       : { baseUrl: undefined, source: "missing" };
   }
 
@@ -109,9 +274,12 @@ export async function resolveEffectiveBaseUrl(
       if (await isPortListening(portNum, host)) {
         return { baseUrl: configured, source: "manifest" };
       }
-      const active = await findActiveLocalhostUrl();
-      if (active) {
-        return { baseUrl: active, source: "active_port" };
+      const active = await findActiveLocalhostUrl(hints);
+      if (active.url) {
+        return { baseUrl: active.url, source: "active_port", rejectedPorts: active.rejectedPorts };
+      }
+      if (active.rejectedPorts.length > 0) {
+        return { baseUrl: undefined, source: "rejected", rejectedPorts: active.rejectedPorts };
       }
     }
   } catch {
@@ -124,9 +292,10 @@ export async function resolveEffectiveBaseUrl(
 export async function inferProjectBaseUrl(
   projectDir: string
 ): Promise<{ baseUrl: string; source: "active_port" | "framework_hint" | "default" }> {
-  const activeUrl = await findActiveLocalhostUrl();
-  if (activeUrl) {
-    return { baseUrl: activeUrl, source: "active_port" };
+  const hints = readProjectIdentityHints(projectDir);
+  const active = await findActiveLocalhostUrl(hints);
+  if (active.url) {
+    return { baseUrl: active.url, source: "active_port" };
   }
 
   const hintPort = inferFrameworkPort(projectDir);
@@ -153,6 +322,7 @@ export async function discoverProject(options: DiscoverOptions = {}): Promise<{
     baseUrlSource = inferred.source;
   }
 
+  let tempClsPath: string | null = null;
   const cliArgs = [
     "discover",
     "--references-dir",
@@ -164,11 +334,30 @@ export async function discoverProject(options: DiscoverOptions = {}): Promise<{
   ];
   if (options.overwrite) cliArgs.push("--overwrite");
   if (options.dryRun) cliArgs.push("--dry-run");
+  if (options.classifications && Object.keys(options.classifications).length > 0) {
+    tempClsPath = path.join(
+      os.tmpdir(),
+      `pixelproof-cls-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`
+    );
+    fs.writeFileSync(tempClsPath, JSON.stringify(options.classifications), "utf8");
+    cliArgs.push("--classifications", tempClsPath);
+  }
 
-  const execRes = await runPythonCli(cliArgs, {
-    pythonCommand: options.pythonCommand,
-    unavailableCode: "discover_unavailable",
-  });
+  let execRes: Awaited<ReturnType<typeof runPythonCli>>;
+  try {
+    execRes = await runPythonCli(cliArgs, {
+      pythonCommand: options.pythonCommand,
+      unavailableCode: "discover_unavailable",
+    });
+  } finally {
+    if (tempClsPath && fs.existsSync(tempClsPath)) {
+      try {
+        fs.unlinkSync(tempClsPath);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  }
 
   if (execRes.parsedJson) {
     if (execRes.parsedJson.status === "discovered") {
