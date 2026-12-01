@@ -203,7 +203,12 @@ function readLatestIterationState(projectDir: string): {
       return { hasIterations: false, hasSummary, totalDiffPixels: null, stopReason: null };
     }
     const latest = history[history.length - 1];
-    const refs = Array.isArray(latest?.references) ? latest.references : [];
+    const rawRefs = latest?.references;
+    const refs = Array.isArray(rawRefs)
+      ? rawRefs
+      : rawRefs && typeof rawRefs === "object"
+        ? Object.values(rawRefs)
+        : [];
     const totalDiffPixels = refs.reduce(
       (sum: number, r: any) => sum + (typeof r?.differingPixels === "number" ? r.differingPixels : 0),
       0

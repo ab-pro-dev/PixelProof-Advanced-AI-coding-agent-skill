@@ -24,6 +24,16 @@ This guide describes common error codes returned by the PixelProof CLI and concr
 - **Cause:** Comparison artifacts, capture outputs, or init starter files already exist.
 - **Resolution:** Supply `--overwrite` to replace existing artifacts, or specify a clean `--out` directory.
 
+### `approval_required` (Build Configuration)
+- **Symptom:** `pixelproof build` returns `approval_required` and `canGenerateCode: false`.
+- **Cause:** Requested build decisions change the detected framework, language, or styling of an existing project.
+- **Resolution:** Preserve detected stack settings or explicitly pass `--approve-changes` (`approveChanges: true` in MCP).
+
+### Auto-Detected Port Rejected as Unrelated App
+- **Symptom:** `pixelproof check` fails with `rejectedPorts` showing a `<title>` or framework mismatch.
+- **Cause:** Another unrelated application is running on a standard dev port (`3000`, `5173`, etc.) while this project's server is not running.
+- **Resolution:** Start this project's dev server or pass `--base-url http://127.0.0.1:<port>` explicitly.
+
 ### Chromium Not Launchable
 - **Symptom:** `pixelproof doctor` reports Chromium launch failure.
 - **Cause:** Playwright browser binaries or OS dependencies are missing.

@@ -2,7 +2,7 @@
 
 All notable changes to PixelProof are documented in this file.
 
-## Unreleased — Smart Init, Phase 2–4
+## v0.3.0
 
 - **Phase 4: Interactive & Persistent Build Configuration (`pixelproof build`, `/pixelproof build`, `pixelproof_build`):**
   - Inspects existing architecture, dependencies, language, styling, component libraries, registered routes/sections, `design-spec.md`, and existing `.pixelproof/build-config.json` before any code generation.

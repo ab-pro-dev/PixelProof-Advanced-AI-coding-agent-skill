@@ -1,6 +1,6 @@
 {
   "name": "pixelproof-ui",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Deterministic visual verification toolkit and AI coding-agent skill for multi-page UI reconstruction",
   "type": "module",
   "bin": {
