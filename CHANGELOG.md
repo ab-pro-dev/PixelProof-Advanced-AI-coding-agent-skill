@@ -2,6 +2,33 @@
 
 All notable changes to PixelProof are documented in this file.
 
+## v0.4.0 (Core Redesign — Ready for Release)
+
+Major agent-first redesign grounded in the v0.3.0 technical audit (`docs/PIXELPROOF_CRITICAL_AUDIT.md`):
+
+- **Lightweight Skill & Operating Modes:**
+  - Streamlined `SKILL.md` (-68% chars) and unified `src/core/agent-templates.ts` around an **original-reference-first** policy (`docs/workflow.md` for optional deep reference).
+  - Added three persisted operating modes (`adaptive` default, `guided`, `verification-only`) across `pixelproof build --mode`, `pixelproof_build`, and `.pixelproof/build-config.json`.
+  - Updated `recommendBuildDecisions()` to consider complexity, interactivity, and explicit user choices rather than route count alone.
+- **Theme-Aware & Dimension-Aware Capture/Comparison:**
+  - Removed unconditional `colorScheme: "light"` assumption (`src/browser/capture.ts`), supporting `light`, `dark`, `auto`, `no-preference`, `themeStorage`, and `themeAttribute` at project and per-reference levels.
+  - Added `zoom`, `waitForImages` readiness reporting, bounded `stabilizationMs`, CSS `viewport` vs PNG `outputDimensions`, and `<out>/metadata/<id>.meta.json` persistence.
+  - Replaced hard `dimension_mismatch` aborts on minor `fullPage` height drift with `--dimension-mode auto|strict|overlap` (`pixelproof_image/compare.py`, `overlay.py`, `report.py`).
+  - Replaced unconditional white RGBA compositing with `--background auto|white|black|#RRGGBB` (`inferred_reference_border` in `auto` mode) + `compositing` metadata.
+  - Improved `resolveEffectiveBaseUrl()` in `src/core/discover.ts` to report ambiguous multi-port localhost candidates instead of guessing.
+- **Intelligent Reference Mapping:**
+  - Prevented arbitrary single-file route guessing (`daniel-gidey.png` defaults safely to `/`), added semantic section/component mapping (`suggestedSelectors`), responsive `viewportState`, `parentId` linking, and `referenceMap` (`pixelproof_image/discover.py`).
+- **Multidimensional Visual Verification & Image Analysis:**
+  - Added `pixelproof_image/multidimensional.py` evaluating layout shifts, missing/extra blocks, component sizing & hierarchy, typography/text-band alignment, color/background, image cropping, responsive consistency, and `critical`/`major`/`minor`/`harmless` defect classification.
+  - Fixed `160px` NEAREST palette downsampling and multi-column row-median blindness in `pixelproof_image/analyze.py` with stratified multi-band sampling and row foreground occupancy.
+- **Best-Iteration Protection & MCP Optimization:**
+  - Preserves `<out>/best/` snapshots on improvements, detects regressions vs best (`bestComparison`), and emits prioritized `recommendations` (`pixelproof_image/iteration.py`).
+  - Prioritizes highest-diff inline PNGs in `src/mcp/server.ts`, adds `compact` mode on `pixelproof_check`, and enriches MCP error payloads with `hintFor()`.
+
+### Migration Notes (`v0.3.0` → `v0.4.0`)
+- All existing CLI commands, `references.json` v1 manifests, and `build-config.json` v1 files remain backward-compatible.
+- `compare_images()` defaults to `dimension_mode="auto"` (overlapping minor height drift `<= 5%` / `<= 4px`); pass `--dimension-mode strict` to restore strict exact-height aborts.
+
 ## v0.3.0
 
 - **Phase 4: Interactive & Persistent Build Configuration (`pixelproof build`, `/pixelproof build`, `pixelproof_build`):**

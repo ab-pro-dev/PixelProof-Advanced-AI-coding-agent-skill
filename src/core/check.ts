@@ -8,7 +8,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { captureFromManifest } from "../browser/capture-manifest.js";
-import type { WaitUntilStrategy } from "../browser/capture.js";
+import type { ColorSchemeOption, WaitUntilStrategy } from "../browser/capture.js";
 import { discoverProject, resolveEffectiveBaseUrl } from "./discover.js";
 import { evaluateProjectFollowUps } from "./followups.js";
 import { makeError } from "./hints.js";
@@ -27,6 +27,11 @@ export interface CheckOptions {
   regions?: boolean;
   tolerance?: number;
   ssim?: boolean;
+  colorScheme?: ColorSchemeOption;
+  locale?: string;
+  zoom?: number;
+  background?: string;
+  dimensionMode?: "auto" | "strict" | "overlap";
   pythonCommand?: string;
 }
 
@@ -51,8 +56,11 @@ function buildRunSummary(
       return {
         referenceId: r.id,
         status: "compared",
-        metrics: { mae: r.mae },
+        metrics: { mae: r.mae, ...(r.ssim !== undefined ? { ssim: r.ssim } : {}) },
         differingPixels: r.differingPixels,
+        ...(r.compositing ? { compositing: r.compositing } : {}),
+        ...(r.dimensionComparison ? { dimensionComparison: r.dimensionComparison } : {}),
+        ...(r.multidimensional ? { multidimensional: r.multidimensional } : {}),
         artifacts: r.artifacts ?? {
           overlay: `comparison/${r.id}-overlay.png`,
           diff: `comparison/${r.id}-diff.png`,
@@ -182,6 +190,20 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
 
   // 0.5. Auto-detect live localhost dev server port when default port isn't open
   const resolvedBase = await resolveEffectiveBaseUrl(manifestPath, options.baseUrl);
+  if (resolvedBase.source === "ambiguous") {
+    return {
+      exitCode: 1,
+      result: {
+        status: "failed",
+        error: makeError(
+          "navigation_failed",
+          `Multiple candidate localhost dev servers detected (${(resolvedBase.candidates ?? []).join(", ")}); pass --base-url explicitly to select the target application.`
+        ),
+        candidates: resolvedBase.candidates,
+        rejectedPorts: resolvedBase.rejectedPorts,
+      },
+    };
+  }
   if (resolvedBase.source === "rejected") {
     return {
       exitCode: 1,
@@ -205,6 +227,9 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
     readySelector: options.readySelector,
     waitUntil: options.waitUntil,
     timeoutMs: options.timeoutMs,
+    colorScheme: options.colorScheme,
+    locale: options.locale,
+    zoom: options.zoom,
     pythonCommand: options.pythonCommand,
   });
 
@@ -254,6 +279,12 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
   }
   if (ssim) {
     iterateArgs.push("--ssim");
+  }
+  if (options.background) {
+    iterateArgs.push("--background", options.background);
+  }
+  if (options.dimensionMode) {
+    iterateArgs.push("--dimension-mode", options.dimensionMode);
   }
 
   const iterExec = await runPythonCli(iterateArgs, {
@@ -330,6 +361,11 @@ export async function runCheckWorkflow(options: CheckOptions = {}): Promise<{
         failed: captureRes.failed,
       },
       deltas: iterateRes.deltas,
+      ...(iterateRes.bestComparison ? { bestComparison: iterateRes.bestComparison } : {}),
+      ...(iterateRes.recommendations ? { recommendations: iterateRes.recommendations } : {}),
+      ...(iterateRes.responsiveConsistency
+        ? { responsiveConsistency: iterateRes.responsiveConsistency }
+        : {}),
       progress: progressData,
       references: iterateRes.references,
       summaryPath,

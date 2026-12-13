@@ -1,19 +1,18 @@
-"""PixelProof image loading, validation, and Mean Absolute Error (MAE) comparison.
+"""PixelProof image loading, validation, compositing, and dimension-aware comparison.
 
 Note on provisional choices:
 - Status values "compared" and "failed" returned by compare_images are provisional;
   the complete report status vocabulary is flagged as an open architectural question
   (spec Q5 in Appendix A of docs/pixelproof-project-documentation.md).
-- Compositing images with transparency (RGBA, LA, P) over a solid white background
-  before conversion to RGB is an explicit assumption until reference background handling
-  is formally decided.
+- Transparency compositing supports configurable backgrounds ("auto", "white", "black",
+  hex "#RRGGBB", or RGB tuple) and records compositing metadata alongside results.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import NamedTuple, Union
+from typing import Any, NamedTuple, Union
 
 import numpy as np
 from PIL import Image, ImageFile
@@ -22,6 +21,8 @@ from pixelproof_image.hints import make_error
 
 # Ensure truncated images trigger errors rather than partial loading
 ImageFile.LOAD_TRUNCATED_IMAGES = False
+
+ALPHA_MODES = ("RGBA", "LA", "P")
 
 
 class ImageSize(NamedTuple):
@@ -40,13 +41,68 @@ class ImageLoadError(Exception):
         self.code = code
 
 
+def parse_background_color(
+    background: Union[str, tuple[int, int, int], None],
+    default: tuple[int, int, int] = (255, 255, 255),
+) -> tuple[tuple[int, int, int], str]:
+    """Parse a background color specification into an (R, G, B) tuple and label."""
+    if background is None or background == "auto":
+        return default, "auto"
+    if isinstance(background, tuple) and len(background) == 3:
+        rgb = (int(background[0]), int(background[1]), int(background[2]))
+        return rgb, "explicit_rgb"
+    if isinstance(background, str):
+        val = background.strip().lower()
+        if val == "white":
+            return (255, 255, 255), "white"
+        if val == "black":
+            return (0, 0, 0), "black"
+        if val.startswith("#") and len(val) == 7:
+            try:
+                r = int(val[1:3], 16)
+                g = int(val[3:5], 16)
+                b = int(val[5:7], 16)
+                return (r, g, b), val
+            except ValueError:
+                pass
+    raise ValueError(f"Unsupported background color specification: {background!r}")
+
+
+def infer_border_rgb(path: Union[str, os.PathLike]) -> tuple[int, int, int] | None:
+    """Infer dominant opaque border color from corner/edge pixels of an image."""
+    try:
+        with Image.open(Path(path)) as img:
+            img.load()
+            if img.mode in ALPHA_MODES:
+                rgba = img.convert("RGBA")
+                w, h = rgba.size
+                pts = [(0, 0), (max(0, w - 1), 0), (0, max(0, h - 1)), (max(0, w - 1), max(0, h - 1))]
+                opaque = [rgba.getpixel(p)[:3] for p in pts if rgba.getpixel(p)[3] >= 250]
+                if not opaque:
+                    return None
+                arr = np.array(opaque, dtype=np.float64)
+                med = np.median(arr, axis=0)
+                return (int(round(med[0])), int(round(med[1])), int(round(med[2])))
+            rgb = img.convert("RGB")
+            w, h = rgb.size
+            pts = [(0, 0), (max(0, w - 1), 0), (0, max(0, h - 1)), (max(0, w - 1), max(0, h - 1))]
+            samples = [rgb.getpixel(p) for p in pts]
+            arr = np.array(samples, dtype=np.float64)
+            med = np.median(arr, axis=0)
+            return (int(round(med[0])), int(round(med[1])), int(round(med[2])))
+    except Exception:
+        return None
+
+
 def load_image(
     path: Union[str, os.PathLike],
+    background: Union[str, tuple[int, int, int], None] = (255, 255, 255),
 ) -> tuple[np.ndarray, ImageSize, str]:
     """Fully decode an image from disk and return its RGB array, size, and mode.
 
     Args:
         path: Path to the image file.
+        background: Background color used when compositing images with alpha channels.
 
     Returns:
         A tuple of (rgb_array, original_size, original_mode):
@@ -64,6 +120,8 @@ def load_image(
     if path_obj.is_dir():
         raise ImageLoadError(f"Path is a directory: {path}", code="unreadable")
 
+    bg_rgb, _ = parse_background_color(background)
+
     try:
         with Image.open(path_obj) as img:
             original_size = ImageSize(width=img.size[0], height=img.size[1])
@@ -72,11 +130,15 @@ def load_image(
             # Fully decode pixel data so truncated or corrupted files are caught
             img.load()
 
-            # Handle transparency: composite over solid white, then convert to RGB
-            if original_mode in ("RGBA", "LA", "P"):
+            # Handle transparency: composite over configured background, then convert to RGB
+            if original_mode in ALPHA_MODES:
                 rgba_img = img.convert("RGBA")
-                background = Image.new("RGBA", (original_size.width, original_size.height), (255, 255, 255, 255))
-                composite = Image.alpha_composite(background, rgba_img)
+                bg_layer = Image.new(
+                    "RGBA",
+                    (original_size.width, original_size.height),
+                    (bg_rgb[0], bg_rgb[1], bg_rgb[2], 255),
+                )
+                composite = Image.alpha_composite(bg_layer, rgba_img)
                 rgb_img = composite.convert("RGB")
             elif original_mode != "RGB":
                 rgb_img = img.convert("RGB")
@@ -144,38 +206,59 @@ def compute_ssim(ref_arr: np.ndarray, act_arr: np.ndarray, window_size: int = 8)
     return float(max(-1.0, min(1.0, float(np.mean(ssim_map)))))
 
 
+def resolve_compositing_background(
+    reference_path: Union[str, os.PathLike],
+    actual_path: Union[str, os.PathLike],
+    background: Union[str, tuple[int, int, int], None] = "auto",
+) -> tuple[tuple[int, int, int], str]:
+    """Resolve the compositing background RGB color and method label."""
+    if background is not None and background != "auto":
+        return parse_background_color(background)
+
+    inferred_ref = infer_border_rgb(reference_path)
+    if inferred_ref is not None:
+        return inferred_ref, "inferred_reference_border"
+
+    inferred_act = infer_border_rgb(actual_path)
+    if inferred_act is not None:
+        return inferred_act, "inferred_actual_border"
+
+    return (255, 255, 255), "default_white"
+
+
+def is_minor_height_variation(ref_size: ImageSize, act_size: ImageSize) -> bool:
+    """Return True when widths match and height delta is a minor full-page drift (<=5% or <=4px)."""
+    if ref_size.width != act_size.width:
+        return False
+    if ref_size.height == act_size.height:
+        return False
+    min_h = min(ref_size.height, act_size.height)
+    allowed = max(4, int(round(min_h * 0.05)))
+    return abs(ref_size.height - act_size.height) <= allowed
+
+
 def compare_images(
     reference_path: Union[str, os.PathLike],
     actual_path: Union[str, os.PathLike],
     ssim: bool = False,
-) -> dict:
+    background: Union[str, tuple[int, int, int], None] = "auto",
+    dimension_mode: str = "auto",
+) -> dict[str, Any]:
     """Compare reference and actual images using Mean Absolute Error (MAE).
 
-    Never resizes or crops to force a match.
-
-    Args:
-        reference_path: Path to the reference image.
-        actual_path: Path to the actual implementation screenshot.
-
-    Returns:
-        A JSON-serializable dictionary with comparison results:
-        - On success:
-          {
-              "status": "compared",
-              "referenceSize": {"width": int, "height": int},
-              "actualSize": {"width": int, "height": int},
-              "metrics": {"mae": float}
-          }
-        - On failure:
-          {
-              "status": "failed",
-              "error": {"code": str, "message": str},
-              ["referenceSize": {"width": int, "height": int},]
-              ["actualSize": {"width": int, "height": int}]
-          }
+    Never stretches or distorts images. Supports strict exact-dimension checks
+    as well as overlapping-region comparison for compatible height variations.
     """
     try:
-        ref_arr, ref_size, _ = load_image(reference_path)
+        bg_rgb, bg_method = resolve_compositing_background(reference_path, actual_path, background)
+    except ValueError as e:
+        return {
+            "status": "failed",
+            "error": make_error("invalid_option", str(e)),
+        }
+
+    try:
+        ref_arr, ref_size, ref_mode = load_image(reference_path, background=bg_rgb)
     except ImageLoadError as e:
         return {
             "status": "failed",
@@ -183,7 +266,7 @@ def compare_images(
         }
 
     try:
-        act_arr, act_size, _ = load_image(actual_path)
+        act_arr, act_size, act_mode = load_image(actual_path, background=bg_rgb)
     except ImageLoadError as e:
         return {
             "status": "failed",
@@ -192,9 +275,43 @@ def compare_images(
 
     ref_size_dict = {"width": ref_size.width, "height": ref_size.height}
     act_size_dict = {"width": act_size.width, "height": act_size.height}
+    used_compositing = ref_mode in ALPHA_MODES or act_mode in ALPHA_MODES
+    compositing_meta = {
+        "method": bg_method if used_compositing else "none",
+        "backgroundRgb": list(bg_rgb) if used_compositing else None,
+        "referenceMode": ref_mode,
+        "actualMode": act_mode,
+    }
 
-    # Dimensions must match exactly; never resize or crop to force a match
-    if ref_size != act_size:
+    width_delta = act_size.width - ref_size.width
+    height_delta = act_size.height - ref_size.height
+
+    if ref_size == act_size:
+        diff = np.abs(ref_arr.astype(np.float64) - act_arr.astype(np.float64))
+        mae = float(np.mean(diff))
+        metrics: dict[str, float] = {"mae": mae}
+        if ssim:
+            metrics["ssim"] = compute_ssim(ref_arr, act_arr)
+        return {
+            "status": "compared",
+            "referenceSize": ref_size_dict,
+            "actualSize": act_size_dict,
+            "metrics": metrics,
+            "compositing": compositing_meta,
+            "dimensionComparison": {
+                "mode": "exact",
+                "exactMatch": True,
+                "widthDelta": 0,
+                "heightDelta": 0,
+            },
+        }
+
+    can_overlap = (
+        dimension_mode == "overlap"
+        or (dimension_mode == "auto" and is_minor_height_variation(ref_size, act_size))
+    )
+
+    if not can_overlap:
         return {
             "status": "failed",
             "error": make_error(
@@ -207,18 +324,101 @@ def compare_images(
             ),
             "referenceSize": ref_size_dict,
             "actualSize": act_size_dict,
+            "dimensionDelta": {
+                "widthDelta": width_delta,
+                "heightDelta": height_delta,
+                "compatible": False,
+                "reason": (
+                    "Width mismatch prevents compatible overlap comparison"
+                    if width_delta != 0
+                    else "Height difference exceeds minor variation threshold (use dimension_mode='overlap' to inspect overlap)"
+                ),
+            },
+            "compositing": compositing_meta,
         }
 
-    # Compute MAE over all channel values in float64 to avoid uint8 wraparound
-    diff = np.abs(ref_arr.astype(np.float64) - act_arr.astype(np.float64))
-    mae = float(np.mean(diff))
-    metrics: dict[str, float] = {"mae": mae}
-    if ssim:
-        metrics["ssim"] = compute_ssim(ref_arr, act_arr)
+    overlap_w = min(ref_size.width, act_size.width)
+    overlap_h = min(ref_size.height, act_size.height)
+    ref_crop = ref_arr[:overlap_h, :overlap_w, :]
+    act_crop = act_arr[:overlap_h, :overlap_w, :]
 
+    diff = np.abs(ref_crop.astype(np.float64) - act_crop.astype(np.float64))
+    overlap_mae = float(np.mean(diff))
+    metrics = {"mae": overlap_mae}
+    adjusted_metrics: dict[str, Any] = {
+        "overlapMae": overlap_mae,
+        "unmatchedAreaFraction": float(
+            1.0
+            - (overlap_w * overlap_h)
+            / float(max(ref_size.width * ref_size.height, act_size.width * act_size.height))
+        ),
+    }
+    if ssim:
+        overlap_ssim = compute_ssim(ref_crop, act_crop)
+        metrics["ssim"] = overlap_ssim
+        adjusted_metrics["overlapSsim"] = overlap_ssim
+
+    unmatched_regions: list[dict[str, Any]] = []
+    if ref_size.height > overlap_h:
+        unmatched_regions.append(
+            {
+                "source": "reference",
+                "x": 0,
+                "y": overlap_h,
+                "width": ref_size.width,
+                "height": ref_size.height - overlap_h,
+                "reason": "missing_in_actual",
+            }
+        )
+    if act_size.height > overlap_h:
+        unmatched_regions.append(
+            {
+                "source": "actual",
+                "x": 0,
+                "y": overlap_h,
+                "width": act_size.width,
+                "height": act_size.height - overlap_h,
+                "reason": "extra_in_actual",
+            }
+        )
+    if ref_size.width > overlap_w:
+        unmatched_regions.append(
+            {
+                "source": "reference",
+                "x": overlap_w,
+                "y": 0,
+                "width": ref_size.width - overlap_w,
+                "height": ref_size.height,
+                "reason": "narrower_actual",
+            }
+        )
+    if act_size.width > overlap_w:
+        unmatched_regions.append(
+            {
+                "source": "actual",
+                "x": overlap_w,
+                "y": 0,
+                "width": act_size.width - overlap_w,
+                "height": act_size.height,
+                "reason": "wider_actual",
+            }
+        )
+
+    is_minor = is_minor_height_variation(ref_size, act_size)
     return {
         "status": "compared",
         "referenceSize": ref_size_dict,
         "actualSize": act_size_dict,
         "metrics": metrics,
+        "dimensionAdjustedMetrics": adjusted_metrics,
+        "compositing": compositing_meta,
+        "dimensionComparison": {
+            "mode": "overlap",
+            "exactMatch": False,
+            "isMinorVariation": is_minor,
+            "widthDelta": width_delta,
+            "heightDelta": height_delta,
+            "overlapSize": {"width": overlap_w, "height": overlap_h},
+            "unmatchedRegions": unmatched_regions,
+        },
     }

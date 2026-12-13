@@ -18,7 +18,8 @@ from pathlib import Path
 import re
 from typing import Any, Union
 
-from pixelproof_image.compare import compare_images, load_image
+from pixelproof_image.compare import compare_images, load_image, resolve_compositing_background
+from pixelproof_image.multidimensional import evaluate_multidimensional
 from pixelproof_image.hints import make_error
 from pixelproof_image.overlay import make_diff, make_overlay, make_side_by_side
 from pixelproof_image.regions import (
@@ -53,6 +54,9 @@ def run_comparison(
     region_weights: dict[str, Any] | None = None,
     tolerance: int = 0,
     ssim: bool = False,
+    background: Union[str, tuple[int, int, int], None] = "auto",
+    dimension_mode: str = "auto",
+    multidimensional: bool = True,
 ) -> dict[str, Any]:
     """Run visual comparison and generate artifacts for a single reference.
 
@@ -163,7 +167,13 @@ def run_comparison(
         }
 
     # 3. Perform comparison (dimensions, pixel differences, MAE)
-    comp_res = compare_images(reference_path, actual_path, ssim=ssim)
+    comp_res = compare_images(
+        reference_path,
+        actual_path,
+        ssim=ssim,
+        background=background,
+        dimension_mode=dimension_mode,
+    )
     if comp_res.get("status") != "compared":
         fail_report: dict[str, Any] = {
             "referenceId": reference_id,
@@ -174,6 +184,10 @@ def run_comparison(
             fail_report["referenceSize"] = comp_res["referenceSize"]
         if "actualSize" in comp_res:
             fail_report["actualSize"] = comp_res["actualSize"]
+        if "dimensionDelta" in comp_res:
+            fail_report["dimensionDelta"] = comp_res["dimensionDelta"]
+        if "compositing" in comp_res:
+            fail_report["compositing"] = comp_res["compositing"]
         return fail_report
 
     # 4. Check if any artifact already exists when overwrite=False
@@ -196,7 +210,14 @@ def run_comparison(
     try:
         # Overlay
         existed_overlay = overlay_file.exists()
-        overlay_res = make_overlay(reference_path, actual_path, overlay_file, overwrite=overwrite)
+        overlay_res = make_overlay(
+            reference_path,
+            actual_path,
+            overlay_file,
+            overwrite=overwrite,
+            background=background,
+            dimension_mode=dimension_mode,
+        )
         if overlay_res.get("status") != "written":
             raise ArtifactGenerationError(
                 overlay_res.get("error", make_error("artifact_error", "Failed to create overlay"))
@@ -206,7 +227,15 @@ def run_comparison(
 
         # Diff
         existed_diff = diff_file.exists()
-        diff_res = make_diff(reference_path, actual_path, diff_file, overwrite=overwrite, tolerance=tolerance)
+        diff_res = make_diff(
+            reference_path,
+            actual_path,
+            diff_file,
+            overwrite=overwrite,
+            tolerance=tolerance,
+            background=background,
+            dimension_mode=dimension_mode,
+        )
         if diff_res.get("status") != "written":
             raise ArtifactGenerationError(
                 diff_res.get("error", make_error("artifact_error", "Failed to create diff"))
@@ -216,7 +245,14 @@ def run_comparison(
 
         # Side-by-side
         existed_sbs = sbs_file.exists()
-        sbs_res = make_side_by_side(reference_path, actual_path, sbs_file, overwrite=overwrite)
+        sbs_res = make_side_by_side(
+            reference_path,
+            actual_path,
+            sbs_file,
+            overwrite=overwrite,
+            background=background,
+            dimension_mode=dimension_mode,
+        )
         if sbs_res.get("status") != "written":
             raise ArtifactGenerationError(
                 sbs_res.get("error", make_error("artifact_error", "Failed to create side-by-side"))
@@ -271,19 +307,39 @@ def run_comparison(
     }
     if tolerance > 0:
         report["tolerance"] = tolerance
+    if "compositing" in comp_res:
+        report["compositing"] = comp_res["compositing"]
+    if "dimensionComparison" in comp_res:
+        report["dimensionComparison"] = comp_res["dimensionComparison"]
+    if "dimensionAdjustedMetrics" in comp_res:
+        report["dimensionAdjustedMetrics"] = comp_res["dimensionAdjustedMetrics"]
+
+    if regions or multidimensional:
+        bg_rgb, _ = resolve_compositing_background(reference_path, actual_path, background)
+        ref_arr, ref_size, _ = load_image(reference_path, background=bg_rgb)
+        act_arr, act_size, _ = load_image(actual_path, background=bg_rgb)
+        overlap_w = min(ref_size.width, act_size.width)
+        overlap_h = min(ref_size.height, act_size.height)
+        ref_overlap = ref_arr[:overlap_h, :overlap_w, :]
+        act_overlap = act_arr[:overlap_h, :overlap_w, :]
+
+        if multidimensional:
+            report["multidimensional"] = evaluate_multidimensional(
+                ref_overlap,
+                act_overlap,
+                comp_res=comp_res,
+            )
 
     if regions:
-        ref_arr, ref_size, _ = load_image(reference_path)
-        act_arr, act_size, _ = load_image(actual_path)
         region_items = compute_regions(
-            ref_arr,
-            act_arr,
+            ref_overlap,
+            act_overlap,
             rows=parsed_rows,
             cols=parsed_cols,
             tolerance=tolerance,
         )
-        effective_rows = max(1, min(parsed_rows, ref_size.height))
-        effective_cols = max(1, min(parsed_cols, ref_size.width))
+        effective_rows = max(1, min(parsed_rows, overlap_h))
+        effective_cols = max(1, min(parsed_cols, overlap_w))
         regions_doc: dict[str, Any] = {
             "grid": {
                 "rows": effective_rows,

@@ -13,7 +13,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { makeError } from "../core/hints.js";
 import { loadManifest } from "../core/manifest.js";
-import { captureUrl, type Viewport, type WaitUntilStrategy } from "./capture.js";
+import {
+  captureUrl,
+  type ColorScheme,
+  type ColorSchemeOption,
+  type ThemeAttributeConfig,
+  type Viewport,
+  type WaitUntilStrategy,
+} from "./capture.js";
 
 export interface CaptureFromManifestOptions {
   manifestPath: string;
@@ -24,19 +31,31 @@ export interface CaptureFromManifestOptions {
   readySelector?: string;
   waitUntil?: WaitUntilStrategy;
   timeoutMs?: number;
+  colorScheme?: ColorSchemeOption;
+  locale?: string;
+  timezoneId?: string;
+  zoom?: number;
+  waitForFonts?: boolean;
+  waitForImages?: boolean;
+  disableAnimations?: boolean;
+  stabilizationMs?: number;
 }
 
 export interface CaptureReferenceResult {
   referenceId: string;
   status: "captured" | "failed";
   outputPath?: string;
+  metadataPath?: string;
   error?: {
     code: string;
     message: string;
     hint?: string;
   };
   viewport: Viewport;
+  outputDimensions?: Viewport;
   deviceScaleFactor: number;
+  colorScheme?: ColorScheme;
+  warnings?: string[];
 }
 
 export interface CaptureFromManifestCompleted {
@@ -103,20 +122,28 @@ export async function captureFromManifest(
     };
   }
 
-  // 2. Resolve base URL (from option or manifest project.baseUrl)
+  // 2. Resolve base URL and project-level capture environment defaults
   let effectiveBaseUrl = options.baseUrl;
-  if (!effectiveBaseUrl) {
-    try {
-      const rawText = fs.readFileSync(options.manifestPath, "utf-8");
-      const rawData = JSON.parse(rawText);
-      if (
-        typeof rawData?.project?.baseUrl === "string" &&
-        rawData.project.baseUrl.trim().length > 0
-      ) {
-        effectiveBaseUrl = rawData.project.baseUrl.trim();
-      }
-    } catch {
-      // Ignore read/parse errors; handled by check below
+  let rawManifest: any = null;
+  try {
+    const rawText = fs.readFileSync(options.manifestPath, "utf-8");
+    rawManifest = JSON.parse(rawText);
+    if (
+      !effectiveBaseUrl &&
+      typeof rawManifest?.project?.baseUrl === "string" &&
+      rawManifest.project.baseUrl.trim().length > 0
+    ) {
+      effectiveBaseUrl = rawManifest.project.baseUrl.trim();
+    }
+  } catch {
+    // Ignore read/parse errors; handled by check below
+  }
+
+  const projectConfig = rawManifest?.project ?? {};
+  const rawRefsById = new Map<string, any>();
+  if (Array.isArray(rawManifest?.references)) {
+    for (const r of rawManifest.references) {
+      if (r && typeof r.id === "string") rawRefsById.set(r.id, r);
     }
   }
 
@@ -166,10 +193,27 @@ export async function captureFromManifest(
 
     const targetUrl = buildUrl(effectiveBaseUrl, ref.route);
     const outPath = path.join(finalDir, `${ref.id}.png`);
+    const metaPath = path.join(options.outputDir, "metadata", `${ref.id}.meta.json`);
+    const rawRef = rawRefsById.get(ref.id) ?? {};
+
+    const effectiveColorScheme: ColorSchemeOption | undefined =
+      rawRef.colorScheme ?? options.colorScheme ?? projectConfig.colorScheme ?? "auto";
+    const effectiveLocale: string | undefined =
+      rawRef.locale ?? options.locale ?? projectConfig.locale;
+    const effectiveTimezoneId: string | undefined =
+      rawRef.timezoneId ?? options.timezoneId ?? projectConfig.timezoneId;
+    const effectiveZoom: number | undefined =
+      rawRef.zoom ?? options.zoom ?? projectConfig.zoom;
+    const effectiveThemeStorage: Record<string, string> | undefined =
+      rawRef.themeStorage ?? projectConfig.themeStorage;
+    const effectiveThemeAttribute: ThemeAttributeConfig | undefined =
+      rawRef.themeAttribute ?? projectConfig.themeAttribute;
 
     const captureRes = await captureUrl({
       url: targetUrl,
+      route: ref.route,
       outputPath: outPath,
+      metadataPath: metaPath,
       viewport: ref.viewport,
       captureType: (ref.captureType as "viewport" | "fullPage" | "selector" | "section") ?? "viewport",
       captureSelector: ref.selector,
@@ -180,6 +224,17 @@ export async function captureFromManifest(
       readySelector: options.readySelector,
       waitUntil: options.waitUntil,
       timeoutMs: options.timeoutMs,
+      colorScheme: effectiveColorScheme,
+      referenceThemeHint: rawRef.themeHint ?? projectConfig.themeHint,
+      locale: effectiveLocale,
+      timezoneId: effectiveTimezoneId,
+      zoom: effectiveZoom,
+      themeStorage: effectiveThemeStorage,
+      themeAttribute: effectiveThemeAttribute,
+      waitForFonts: rawRef.waitForFonts ?? options.waitForFonts,
+      waitForImages: rawRef.waitForImages ?? options.waitForImages,
+      disableAnimations: rawRef.disableAnimations ?? options.disableAnimations,
+      stabilizationMs: rawRef.stabilizationMs ?? options.stabilizationMs,
     });
 
     if (captureRes.status === "captured") {
@@ -188,8 +243,12 @@ export async function captureFromManifest(
         referenceId: ref.id,
         status: "captured",
         outputPath: captureRes.outputPath,
+        metadataPath: captureRes.metadataPath,
         viewport: ref.viewport,
+        outputDimensions: captureRes.outputDimensions,
         deviceScaleFactor: dsf,
+        colorScheme: captureRes.colorScheme,
+        warnings: captureRes.warnings,
       });
     } else {
       failed++;

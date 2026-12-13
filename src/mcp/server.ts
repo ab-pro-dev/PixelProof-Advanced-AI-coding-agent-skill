@@ -14,6 +14,7 @@ import { runCheckWorkflow } from "../core/check.js";
 import { checkEnvironment } from "../core/check-environment.js";
 import { discoverProject } from "../core/discover.js";
 import { evaluateProjectFollowUps } from "../core/followups.js";
+import { hintFor } from "../core/hints.js";
 import { smartInitProject } from "../core/init.js";
 import { runPythonCli } from "../core/manifest.js";
 
@@ -167,7 +168,24 @@ const TOOL_DEFINITIONS = [
         regions: { type: "boolean", description: "Include top 4x4 failing region bounds (default: true)." },
         tolerance: { type: "integer", minimum: 0, maximum: 255 },
         ssim: { type: "boolean", description: "Include pure-NumPy SSIM score." },
+        colorScheme: {
+          type: "string",
+          enum: ["auto", "light", "dark", "no-preference"],
+          description: "Browser color scheme (default: auto).",
+        },
+        locale: { type: "string", description: "Browser locale (default: en-US)." },
+        zoom: { type: "number", exclusiveMinimum: 0, description: "Browser CSS zoom factor." },
+        background: {
+          type: "string",
+          description: "Compositing background for RGBA images: auto, white, black, or #RRGGBB.",
+        },
+        dimensionMode: {
+          type: "string",
+          enum: ["auto", "strict", "overlap"],
+          description: "Dimension handling mode: auto (overlap minor height drift), strict, or overlap.",
+        },
         includeImages: { type: "boolean", description: "Attach diff/overlay PNG images inline (default: true)." },
+        compact: { type: "boolean", description: "Omit verbose nested payloads to reduce token overhead." },
         pythonCommand: { type: "string" },
       },
       additionalProperties: false,
@@ -204,11 +222,22 @@ const TOOL_DEFINITIONS = [
   {
     name: "pixelproof_build",
     description:
-      "Inspect existing project architecture/references/design-spec, return context-aware build questions or resume/persist approved .pixelproof/build-config.json and implementation-plan.md before any code generation.",
+      "Inspect existing project architecture/references/design-spec, return context-aware build questions or resume/persist approved .pixelproof/build-config.json and implementation-plan.md. Supports adaptive (default), guided, and verification-only operating modes.",
     inputSchema: {
       type: "object",
       properties: {
         dir: { type: "string", description: "Project directory (default: .)." },
+        mode: {
+          type: "string",
+          enum: ["adaptive", "guided", "verification-only"],
+          description: "Operating mode: adaptive (default), guided, or verification-only.",
+        },
+        complexity: {
+          type: "string",
+          enum: ["simple", "moderate", "complex"],
+          description: "Optional greenfield complexity hint.",
+        },
+        interactive: { type: "boolean" },
         acceptRecommended: { type: "boolean" },
         approve: { type: "boolean" },
         approveChanges: { type: "boolean" },
@@ -235,6 +264,12 @@ function sendError(id: string | number | null, code: number, message: string): v
 }
 
 function toolJsonResponse(payload: any, isError = false, extraContent: McpToolContent[] = []) {
+  if (payload && typeof payload === "object" && payload.error && typeof payload.error === "object" && !payload.error.hint && typeof payload.error.code === "string") {
+    const h = hintFor(payload.error.code);
+    if (h) {
+      payload = { ...payload, error: { ...payload.error, hint: h } };
+    }
+  }
   const content: McpToolContent[] = [
     { type: "text", text: JSON.stringify(payload, null, 2) },
     ...extraContent,
@@ -244,7 +279,9 @@ function toolJsonResponse(payload: any, isError = false, extraContent: McpToolCo
 
 function collectDiffImages(outputDir: string, checkResult: any): McpToolContent[] {
   const outRoot = path.resolve(outputDir);
-  const refs = Array.isArray(checkResult?.references) ? checkResult.references : [];
+  const refs = Array.isArray(checkResult?.references) ? [...checkResult.references] : [];
+  // Prioritize references with the largest visual differences first
+  refs.sort((a: any, b: any) => Number(b?.differingPixels ?? 0) - Number(a?.differingPixels ?? 0));
   const images: McpToolContent[] = [];
 
   for (const ref of refs) {
@@ -381,6 +418,11 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<any>> = {
       regions: typeof args?.regions === "boolean" ? args.regions : true,
       tolerance: typeof args?.tolerance === "number" ? args.tolerance : 0,
       ssim: Boolean(args?.ssim),
+      colorScheme: args?.colorScheme,
+      locale: args?.locale,
+      zoom: typeof args?.zoom === "number" ? args.zoom : undefined,
+      background: args?.background,
+      dimensionMode: args?.dimensionMode,
       pythonCommand: args?.pythonCommand,
     });
 
@@ -391,7 +433,20 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<any>> = {
         : [];
 
     const isError = exitCode !== 0 && result?.status === "failed";
-    return toolJsonResponse(result, isError, extraImages);
+    const outputPayload =
+      args?.compact && result && typeof result === "object"
+        ? {
+            status: result.status,
+            iteration: result.iteration,
+            baseUrl: result.baseUrl,
+            capture: result.capture,
+            bestComparison: result.bestComparison,
+            recommendations: result.recommendations,
+            progress: result.progress,
+            summaryPath: result.summaryPath,
+          }
+        : result;
+    return toolJsonResponse(outputPayload, isError, extraImages);
   },
 
   pixelproof_report: async (args) => {
@@ -428,6 +483,9 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<any>> = {
   pixelproof_build: async (args) => {
     const { exitCode, result } = prepareBuildSession({
       dir: args?.dir,
+      mode: args?.mode,
+      complexity: args?.complexity,
+      interactive: args?.interactive,
       acceptRecommended: Boolean(args?.acceptRecommended),
       approve: Boolean(args?.approve),
       approveChanges: Boolean(args?.approveChanges),

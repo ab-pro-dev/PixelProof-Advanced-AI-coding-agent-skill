@@ -28,6 +28,7 @@ from pixelproof_image.inspect_project import inspect_project
 from pixelproof_image.iteration import evaluate_progress, record_iteration
 from pixelproof_image.manifest import validate_manifest
 from pixelproof_image.regions import parse_grid, validate_region_weights
+from pixelproof_image.multidimensional import verify_responsive_consistency
 from pixelproof_image.report import run_comparison
 from pixelproof_image.slice import slice_image, slice_manifest
 
@@ -100,6 +101,23 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         default=False,
         help="Include pure-NumPy Structural Similarity Index (SSIM) in metrics.",
+    )
+    compare_parser.add_argument(
+        "--background",
+        default="auto",
+        help="Compositing background for transparent images: auto (default), white, black, or #RRGGBB.",
+    )
+    compare_parser.add_argument(
+        "--dimension-mode",
+        choices=["auto", "strict", "overlap"],
+        default="auto",
+        help="Dimension handling mode: auto (overlap minor height drift), strict, or overlap.",
+    )
+    compare_parser.add_argument(
+        "--no-multidimensional",
+        action="store_true",
+        default=False,
+        help="Disable multidimensional visual diagnostics in compare output.",
     )
 
     # 2. Validate subcommand
@@ -194,6 +212,17 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         default=False,
         help="Include SSIM in per-reference iteration metrics.",
+    )
+    iterate_parser.add_argument(
+        "--background",
+        default="auto",
+        help="Compositing background for transparent images: auto (default), white, black, or #RRGGBB.",
+    )
+    iterate_parser.add_argument(
+        "--dimension-mode",
+        choices=["auto", "strict", "overlap"],
+        default="auto",
+        help="Dimension handling mode: auto (overlap minor height drift), strict, or overlap.",
     )
 
     # 6. Progress subcommand
@@ -379,6 +408,9 @@ def main(argv: list[str] | None = None) -> None:
             region_weights=region_weights_data,
             tolerance=args.tolerance,
             ssim=args.ssim,
+            background=args.background,
+            dimension_mode=args.dimension_mode,
+            multidimensional=not args.no_multidimensional,
         )
         sys.stdout.write(json.dumps(report, indent=2) + "\n")
         sys.exit(0 if report.get("status") == "compared" else 1)
@@ -475,7 +507,13 @@ def main(argv: list[str] | None = None) -> None:
                 regions=bool(args.regions),
                 tolerance=args.tolerance,
                 ssim=args.ssim,
+                background=args.background,
+                dimension_mode=args.dimension_mode,
             )
+            if "pageId" in ref:
+                res["pageId"] = ref["pageId"]
+            if "viewportState" in ref:
+                res["viewportState"] = ref["viewportState"]
             run_results.append(res)
 
         state_dir = out_dir / "state"
@@ -484,6 +522,7 @@ def main(argv: list[str] | None = None) -> None:
             run_results=run_results,
             max_iterations=args.max_iterations,
             overwrite=args.overwrite,
+            out_dir=out_dir,
         )
 
         if record_res.get("status") != "recorded":
@@ -503,6 +542,18 @@ def main(argv: list[str] | None = None) -> None:
                 }
                 if args.ssim and "ssim" in r["metrics"]:
                     entry["ssim"] = r["metrics"]["ssim"]
+                if "compositing" in r:
+                    entry["compositing"] = r["compositing"]
+                if "dimensionComparison" in r:
+                    entry["dimensionComparison"] = r["dimensionComparison"]
+                if isinstance(r.get("multidimensional"), dict):
+                    md = r["multidimensional"]
+                    entry["multidimensional"] = {
+                        "assessment": md.get("assessment"),
+                        "meaningfulDefectCount": md.get("meaningfulDefectCount"),
+                        "harmlessDiffCount": md.get("harmlessDiffCount"),
+                        "defects": md.get("defects", []),
+                    }
                 if args.regions:
                     entry["artifacts"] = r.get("artifacts", {})
                     regions_doc = r.get("regions", {})
@@ -545,6 +596,9 @@ def main(argv: list[str] | None = None) -> None:
             "iterationsRemaining": record_res["iterationsRemaining"],
             "overLimit": record_res.get("overLimit", False),
             "deltas": record_res["deltas"],
+            "bestComparison": record_res.get("bestComparison"),
+            "recommendations": record_res.get("recommendations", []),
+            "responsiveConsistency": verify_responsive_consistency(run_results),
             "progress": record_res["progress"],
             "references": compact_refs,
         }

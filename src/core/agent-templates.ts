@@ -1,5 +1,6 @@
 /**
  * Reusable prompt templates and slash-command workflows for AI coding agents.
+ * Shares one canonical, lightweight adaptive policy across all supported adapters.
  */
 
 export interface SlashCommandTemplate {
@@ -13,19 +14,18 @@ export interface SlashCommandTemplate {
 
 export const PIXELPROOF_FRONTMATTER = `---
 name: pixelproof
-description: Use when rebuilding, cloning, or visually verifying a multi-page website or frontend UI component from screenshot references. Provides deterministic visual verification, Playwright browser capture, region-based diff metrics, and iterative refinement tracking.
+description: Optional visual verification toolkit for AI coding agents (/pixelproof, /pixelproof init, /pixelproof build, /pixelproof verify). Preserves native visual reasoning with deterministic Playwright capture and diffing.
 ---`;
 
-export const WORKFLOW_SECTION_SNIPPET = `\n\n## PixelProof Visual Verification Workflow\n` +
-  `When reconstructing UI from screenshot references, use the PixelProof CLI (\`pixelproof-ui\`) or slash commands (\`/pixelproof init\`, \`/pixelproof verify\`):\n` +
-  `- Auto-register: If \`references.json\` is missing, auto-discover all screenshot images in \`references/\`, detect dimensions, and generate \`references.json\`.\n` +
-  `- Validate: \`pixelproof validate --manifest <path>\`\n` +
-  `- Inspect: \`pixelproof inspect --project <dir>\`\n` +
-  `- Capture: \`pixelproof capture --manifest <path> --out <dir>\`\n` +
-  `- Compare: \`pixelproof compare --id <id> --reference <path> --actual <path> --out <dir> --regions\`\n` +
-  `- Iterate: \`pixelproof iterate --manifest <path> --actual-dir <dir> --out <dir>\`\n` +
-  `- Progress: \`pixelproof progress --state <statePath>\`\n` +
-  `- Report: \`pixelproof report --summary <summaryPath> --out <dir>\`\n`;
+export const CANONICAL_WORKFLOW_POLICY =
+  `- Inspect original screenshots directly (plus \`.pixelproof/slices/\` for tall pages); treat \`analyze\`/\`design-spec.md\` as supporting evidence only.\n` +
+  `- Operating modes: **adaptive** (default — skip redundant gates, respect user tech choices), **guided** (interactive \`pixelproof build\`), **verification-only** (capture/compare/report only).\n` +
+  `- Core commands: \`pixelproof init\`, \`pixelproof slice\`, \`pixelproof build\`, \`pixelproof check\`, \`pixelproof compare\`, \`pixelproof report\`, \`pixelproof doctor\`.`;
+
+export const WORKFLOW_SECTION_SNIPPET =
+  `\n\n## PixelProof Visual Verification Workflow\n` +
+  `Use PixelProof adaptively without restricting native visual reasoning:\n` +
+  `${CANONICAL_WORKFLOW_POLICY}\n`;
 
 export function ensureSkillFrontmatter(skillContent: string): string {
   if (skillContent.trim().startsWith("---")) {
@@ -38,83 +38,61 @@ export const SLASH_COMMAND_TEMPLATES: SlashCommandTemplate[] = [
   {
     id: "pixelproof",
     description:
-      "Run PixelProof visual verification workflows (/pixelproof, /pixelproof init, verify, doctor, report)",
+      "Run PixelProof visual verification adaptively (/pixelproof, init, build, verify, doctor, report)",
     body: `# Workflow: pixelproof
 
-Load and follow the \`pixelproof\` skill instructions (\`SKILL.md\`).
+Load \`SKILL.md\` for full guidance. Context: \`$ARGUMENTS\`
 
-Requested subcommand or context: \`$ARGUMENTS\`
+## Policy
+${CANONICAL_WORKFLOW_POLICY}
 
-## Subcommand Routing
-- If \`$ARGUMENTS\` starts with \`init\`:
-  1. Run \`pixelproof doctor\` to verify Node, Python, Pillow, NumPy, and Chromium readiness.
-  2. Run \`pixelproof init --dry-run [paths...]\` (or MCP \`pixelproof_init\` with \`dryRun: true\`) first to discover any screenshots placed in the project root or \`references/\`, detect SHA-256 duplicates, filter out likely app assets (\`favicon\`, \`logo\`, small icons), and inspect dimensions/tall \`fullPage\` candidates without moving files yet.
-  3. Visually inspect the discovered candidate screenshots (and run \`pixelproof analyze\` / temporary \`pixelproof slice\` on tall pages if needed) to classify page types, routes, multi-page groupings, and clean target filenames. If any screenshot's page type or route is ambiguous, mark it \`uncertain: true\` and report it clearly to the user instead of silently guessing.
-  4. Apply confirmed classifications via \`pixelproof init --classifications <json>\` (or MCP \`pixelproof_init\`) to transactionally move & rename screenshots into \`references/\`, generate \`references.json\` + \`pixelproof.config.json\`, and slice tall pages into \`.pixelproof/slices/\`.
-  5. Do **not** begin frontend implementation during \`init\` — present the standardized post-init summary (\`initSummary\`: status, discovered/imported counts, pages & sections, routes, project state, and any uncertain/skipped/duplicate issues) followed by the context-aware \`followUps\` options (use a native selectable prompt if your agent UI supports it, otherwise display \`followUps.numberedText\`). Never auto-execute any follow-up without explicit user choice.
-- If \`$ARGUMENTS\` starts with \`build\`:
-  1. Run \`pixelproof build\` (or MCP \`pixelproof_build\`) first to inspect existing project architecture, dependencies, \`references.json\`, \`design-spec.md\`, and any existing \`.pixelproof/build-config.json\`.
-  2. **Never scaffold, install dependencies, or generate frontend code while \`canGenerateCode === false\` (\`status === "needs_approval"\`).**
-  3. Present \`pendingQuestions\` using native interactive UI if supported (or \`numberedPromptText\` otherwise), allowing the user to accept all recommended options or customize selections. For existing projects, preserve detected technologies unless the user explicitly approves changes (\`--approve-changes\`).
-  4. Once approved, persist \`.pixelproof/build-config.json\` and \`.pixelproof/implementation-plan.md\` via \`pixelproof build --accept-recommended\` / \`--approve\`, then implement strictly according to the approved plan.
-- If \`$ARGUMENTS\` starts with \`verify\` or \`check\`:
-  1. Confirm the local dev server is running (connect-only, localhost only; \`pixelproof check\` auto-detects live ports like \`5173\`/\`3000\`/\`4321\`/\`8080\` when needed).
-  2. Run \`pixelproof check --manifest references.json --out .pixelproof\` (auto-syncs placeholder manifests if screenshots were added to \`references/\`, captures, compares regions, tracks progress, and writes \`run_summary.json\`).
-  3. Inspect \`topRegions\` pixel coordinates and \`overlay.png\` / \`diff.png\` before fixing CSS/layout root causes.
-- If \`$ARGUMENTS\` starts with \`doctor\`:
-  Run \`pixelproof doctor\` and report any failed checks with actionable fixes.
-- If \`$ARGUMENTS\` starts with \`report\`:
-  Run \`pixelproof report --summary .pixelproof/state/run_summary.json --out .pixelproof --overwrite\` and present measured results honestly.
-- Otherwise (1-message build, no arguments, or after user dropped screenshots in \`references/\`):
-  1. **Zero-friction setup:** If the user attached/pasted screenshot(s) or image path(s) and \`references/\` has not been populated yet, import/initialize them first via \`pixelproof init <paths...>\` (saving any inline chat screenshot cleanly under \`references/\` first if needed). If \`references/\` already contains new images that do not match a starter/stale \`references.json\`, run \`pixelproof discover --overwrite\` first so dimensions, \`fullPage\` flags, and \`.pixelproof/slices/\` are up to date.
-  2. Run \`pixelproof analyze --manifest references.json --markdown\`, inspect any \`.pixelproof/slices/\` strips, implement the UI cleanly, and verify in a loop with \`pixelproof check --manifest references.json --out .pixelproof\` through final report.`,
+## Routing
+- \`init ...\`: Run \`pixelproof init --dry-run [paths...]\` (or \`pixelproof_init\`), inspect screenshots/slices, classify any ambiguous routes, then run \`pixelproof init\`. Present \`initSummary\` + \`followUps\` (never auto-execute or start coding during \`init\`).
+- \`build ...\`: Run \`pixelproof build\` (or \`pixelproof_build\`). In \`adaptive\` mode, respect user/existing choices and skip redundant prompts; in \`guided\` mode, present \`pendingQuestions\`/\`numberedPromptText\` and persist \`.pixelproof/build-config.json\` before coding.
+- \`verify ...\` / \`check ...\`: Run \`pixelproof check --manifest references.json --out .pixelproof\` against the localhost dev server, inspect \`diff.png\`/\`overlay.png\` visually, and refine layout/CSS root causes without chasing pixel metrics at the expense of code quality.
+- \`doctor\`: Run \`pixelproof doctor\`.
+- \`report\`: Run \`pixelproof report --summary .pixelproof/state/run_summary.json --out .pixelproof --overwrite\`.
+- Otherwise (default **adaptive** mode): Inspect original screenshots (and \`.pixelproof/slices/\` if tall), build cleanly with native reasoning, and verify with \`pixelproof check\` when a local server is available.`,
   },
   {
     id: "pixelproof-init",
     claudeSubName: "init",
     description:
-      "Initialize PixelProof in the current project from screenshot references",
+      "Discover/import reference screenshots into references/ without starting frontend implementation",
     body: `# Workflow: pixelproof init
 
-Initialize PixelProof in the target project directory (\`$ARGUMENTS\` or \`.\` if omitted):
+Initialize references for \`$ARGUMENTS\` (or \`.\` if omitted):
 
-1. Run \`pixelproof doctor\` to verify Node >= 20, Python >= 3.12, Pillow, NumPy, and Playwright Chromium.
-2. Run \`pixelproof init --dry-run\` (with any explicit paths from \`$ARGUMENTS\` if provided) or MCP \`pixelproof_init\` (\`dryRun: true\`) to discover screenshots in the project root or \`references/\`, check SHA-256 duplicates, and skip likely app assets without moving files yet.
-3. Visually inspect the candidate screenshots (and run \`pixelproof analyze\` / \`pixelproof slice\` on tall pages when helpful) to determine semantic page types, routes, multi-page groupings, and clean filenames. Report any uncertain page classifications explicitly instead of silently guessing.
-4. Execute \`pixelproof init --classifications <json>\` (or MCP \`pixelproof_init\` with \`classifications\`) to safely move & rename confirmed screenshots into \`references/\`, write \`references.json\` + \`pixelproof.config.json\`, and generate \`.pixelproof/slices/\`.
-5. Run \`pixelproof validate --manifest references.json\` and present a consistent post-init summary containing:
-   - Initialization status & discovered/imported reference counts
-   - Detected pages, sections, and registered routes
-   - Current project state (\`initSummary.projectState\`)
-   - Any reference issues, skipped assets, duplicates, or uncertain classifications
-   - Context-aware recommended next actions from \`followUps\` (render via native selectable UI if supported, or display \`followUps.numberedText\` as numbered choices with commands/prompts). **Never auto-execute follow-up actions or begin frontend code implementation during \`init\`.**`,
+1. Run \`pixelproof init --dry-run [paths...]\` (or MCP \`pixelproof_init\`) to discover root or explicit screenshots, skip app assets, and check SHA-256 duplicates.
+2. Visually inspect candidate screenshots (slice tall pages if needed) and report any uncertain routes/classifications instead of guessing.
+3. Run \`pixelproof init\` (with \`--classifications\` if needed) to move/rename confirmed references into \`references/\`, generate \`references.json\`, and slice tall pages.
+4. Present \`initSummary\` and \`followUps\` without auto-executing or starting frontend implementation.`,
   },
   {
     id: "pixelproof-build",
     claudeSubName: "build",
     description:
-      "Configure build stack, persist .pixelproof/build-config.json, and generate implementation plan before coding",
+      "Adaptive or guided build configuration (.pixelproof/build-config.json) respecting user intent",
     body: `# Workflow: pixelproof build
 
-Run interactive or non-interactive build configuration before writing any frontend code (\`$ARGUMENTS\`):
+Configure build context for \`$ARGUMENTS\` without forcing unnecessary gates:
 
-1. Run \`pixelproof build\` (or MCP \`pixelproof_build\`) in the project root to inspect existing frameworks, styling, language, dependencies, \`references.json\`, \`design-spec.md\`, and any existing \`.pixelproof/build-config.json\`.
-2. If \`canGenerateCode\` is \`false\` (\`status: "needs_approval"\`), **do not scaffold, install dependencies, or generate frontend code**. Ask \`pendingQuestions\` via native interactive UI when available (or show \`numberedPromptText\`), and support accepting all recommended options or custom edits.
-3. For existing projects, preserve detected technologies and ask for explicit approval (\`--approve-changes\`) before changing frameworks, dependencies, or architecture.
-4. Once approved (\`pixelproof build --accept-recommended\` or \`--approve\`), follow \`.pixelproof/implementation-plan.md\` to build the frontend and verify with \`pixelproof check\`.`,
+1. Run \`pixelproof build\` (or MCP \`pixelproof_build\`) to inspect existing stack, \`references.json\`, and \`.pixelproof/build-config.json\`.
+2. Preserve existing project technologies unless the user explicitly approves changes (\`--approve-changes\`). If user choices are already complete or \`--mode verification-only\` is selected, proceed without redundant prompts.
+3. In \`guided\` mode or when core choices remain unresolved, present \`pendingQuestions\` (native UI or \`numberedPromptText\`) and persist \`.pixelproof/build-config.json\` + \`.pixelproof/implementation-plan.md\` once approved.`,
   },
   {
     id: "pixelproof-verify",
     claudeSubName: "verify",
     description:
-      "Capture localhost screenshots, compare against references, and refine top visual diffs",
+      "Capture localhost screenshots, compare against references, and refine visual issues",
     body: `# Workflow: pixelproof verify
 
-Run one visual verification and refinement check using PixelProof (\`$ARGUMENTS\`):
+Verify running localhost implementation (\`$ARGUMENTS\`):
 
-1. Ensure \`references.json\` is valid (\`pixelproof validate --manifest references.json\`) and the owner-started localhost server is reachable.
-2. Run single-call verification: \`pixelproof check --manifest references.json --out .pixelproof\`.
-3. If differing pixels remain and no stop reason prevents refinement, inspect \`topRegions\` bounds and \`diff.png\` / \`overlay.png\`, fix the shared component or layout root cause, and re-run \`pixelproof check\`.`,
+1. Ensure \`references.json\` exists and the local dev server is reachable.
+2. Run \`pixelproof check --manifest references.json --out .pixelproof\`.
+3. Inspect \`diff.png\` / \`overlay.png\` and \`topRegions\` alongside original references; fix structural/visual root causes without sacrificing responsiveness or accessibility.`,
   },
 ];
 

@@ -9,6 +9,10 @@
     "version": { "const": 1 },
     "approved": { "type": "boolean" },
     "approvedAt": { "type": "string" },
+    "operatingMode": {
+      "type": "string",
+      "enum": ["adaptive", "guided", "verification-only"]
+    },
     "mode": {
       "type": "string",
       "enum": ["existing_project", "greenfield"]

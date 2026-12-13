@@ -32,7 +32,24 @@ import { makeError } from "../core/hints.js";
 export type WaitUntilStrategy = "load" | "domcontentloaded" | "networkidle";
 export type CaptureType = "viewport" | "fullPage" | "selector" | "section";
 export type ColorScheme = "light" | "dark" | "no-preference";
+export type ColorSchemeOption = ColorScheme | "auto";
 export type ReducedMotion = "reduce" | "no-preference";
+
+export interface ThemeAttributeConfig {
+  target?: "html" | "body";
+  attribute: string;
+  value: string;
+}
+
+export interface CaptureReadinessInfo {
+  status: "ready" | "partial";
+  fontsReady: boolean;
+  imagesTotal: number;
+  imagesLoaded: number;
+  brokenImages: string[];
+  readyAfterMs: number;
+  waitUntil: WaitUntilStrategy;
+}
 
 export type BrowserLauncher = (options?: Parameters<typeof chromium.launch>[0]) => Promise<Browser>;
 
@@ -85,8 +102,16 @@ export interface CaptureOptions {
   disableAnimations?: boolean; // default true (AGENT PROPOSAL)
   locale?: string; // default "en-US" (AGENT PROPOSAL)
   timezoneId?: string; // default "UTC" (AGENT PROPOSAL)
-  colorScheme?: ColorScheme; // default "light" (AGENT PROPOSAL)
+  colorScheme?: ColorSchemeOption; // default "auto" (resolves from hint or "no-preference")
+  referenceThemeHint?: "light" | "dark" | "ambiguous";
+  themeStorage?: Record<string, string>; // localStorage keys for app-managed themes
+  themeAttribute?: ThemeAttributeConfig; // DOM attribute for app-managed themes
+  zoom?: number; // browser zoom factor (default 1)
+  waitForImages?: boolean; // default true
+  stabilizationMs?: number; // optional bounded post-readiness delay (max 5000ms)
   reducedMotion?: ReducedMotion; // default "reduce" (AGENT PROPOSAL)
+  route?: string; // optional route label for metadata
+  metadataPath?: string; // optional path to persist structured capture metadata JSON
   /**
    * Optional internal launcher hook for testing (default: Playwright's chromium.launch).
    * AGENT PROPOSAL: Internal test injection only. Must NOT be exposed through
@@ -98,15 +123,28 @@ export interface CaptureOptions {
 export interface CaptureSuccess {
   status: "captured";
   url: string;
+  route?: string;
+  captureType: CaptureType;
   outputPath: string;
   viewport: Viewport;
+  outputDimensions: Viewport;
   deviceScaleFactor: number;
+  colorScheme: ColorScheme;
+  colorSchemeSource: "explicit" | "inferred_reference" | "default_no_preference";
+  zoom: number;
+  locale: string;
+  timezoneId: string;
+  scrollPosition: { scrollY: number; anchor?: string };
   timestamp: string; // ISO 8601 string
   consoleErrors: string[];
   browserVersion: string;
   platform: string;
   readyAfterMs: number;
   waitUntil: WaitUntilStrategy;
+  readiness: CaptureReadinessInfo;
+  assumptions: string[];
+  warnings: string[];
+  metadataPath?: string;
 }
 
 export interface CaptureFailure {
@@ -219,16 +257,91 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
     };
   }
 
-  // 4. Launch browser and set up context with deterministic defaults
+function readPngDimensions(filePath: string, fallback: Viewport): Viewport {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const buf = Buffer.alloc(24);
+      const bytesRead = fs.readSync(fd, buf, 0, 24, 0);
+      if (
+        bytesRead >= 24 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47
+      ) {
+        const width = buf.readUInt32BE(16);
+        const height = buf.readUInt32BE(20);
+        if (width > 0 && height > 0) {
+          return { width, height };
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Fallback to viewport-scaled dimensions when file isn't a PNG or test mock wrote dummy bytes
+  }
+  return fallback;
+}
+
+function resolveColorScheme(
+  requested: ColorSchemeOption | undefined,
+  hint: "light" | "dark" | "ambiguous" | undefined,
+  assumptions: string[],
+  warnings: string[]
+): {
+  colorScheme: ColorScheme;
+  source: "explicit" | "inferred_reference" | "default_no_preference";
+} {
+  if (requested === "light" || requested === "dark" || requested === "no-preference") {
+    return { colorScheme: requested, source: "explicit" };
+  }
+  if (hint === "dark" || hint === "light") {
+    assumptions.push(
+      `Inferred colorScheme '${hint}' from reference appearance (supporting evidence); set explicit colorScheme if application manages theme via state.`
+    );
+    return { colorScheme: hint, source: "inferred_reference" };
+  }
+  if (hint === "ambiguous") {
+    warnings.push(
+      "Uncertain theme assumption: reference appearance is ambiguous between light and dark; using browser 'no-preference'."
+    );
+  } else {
+    assumptions.push(
+      "No explicit colorScheme configured; using browser 'no-preference' instead of assuming light mode."
+    );
+  }
+  return { colorScheme: "no-preference", source: "default_no_preference" };
+}
+
+  // 4. Launch browser and set up context with configurable defaults
   const launchBrowser = options.launcher ?? defaultBrowserLauncher;
   const deviceScaleFactor = options.deviceScaleFactor ?? 1;
   const timeoutMs = options.timeoutMs ?? 30000;
   const waitForFonts = options.waitForFonts !== false; // default true
+  const waitForImages = options.waitForImages !== false; // default true
   const disableAnimations = options.disableAnimations !== false; // default true
+  const stabilizationMs = Math.min(5000, Math.max(0, options.stabilizationMs ?? 0));
+  const zoom = typeof options.zoom === "number" && Number.isFinite(options.zoom) && options.zoom > 0 ? options.zoom : 1;
   const locale = options.locale ?? "en-US";
   const timezoneId = options.timezoneId ?? "UTC";
-  const colorScheme = options.colorScheme ?? "light";
   const reducedMotion = options.reducedMotion ?? "reduce";
+  const assumptions: string[] = [];
+  const warnings: string[] = [];
+
+  if (!options.locale) assumptions.push("locale defaulted to 'en-US'");
+  if (!options.timezoneId) assumptions.push("timezoneId defaulted to 'UTC'");
+  if (options.deviceScaleFactor === undefined) assumptions.push("deviceScaleFactor defaulted to 1");
+  if (zoom !== 1) assumptions.push(`browser CSS zoom applied: ${zoom}`);
+
+  const resolvedTheme = resolveColorScheme(
+    options.colorScheme,
+    options.referenceThemeHint,
+    assumptions,
+    warnings
+  );
+  const colorScheme = resolvedTheme.colorScheme;
 
   let browser: Browser | null = null;
 
@@ -251,6 +364,19 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
       colorScheme,
       reducedMotion,
     });
+
+    if (options.themeStorage && Object.keys(options.themeStorage).length > 0) {
+      const storageEntries = Object.entries(options.themeStorage);
+      await context.addInitScript((entries: Array<[string, string]>) => {
+        try {
+          for (const [k, v] of entries) {
+            window.localStorage.setItem(k, v);
+          }
+        } catch {
+          // Ignore storage access errors on opaque origins
+        }
+      }, storageEntries);
+    }
 
     const page = await context.newPage();
     const consoleErrors: string[] = [];
@@ -287,7 +413,28 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
     }
     const navEndTime = performance.now();
 
-    // 6. Readiness handling: fonts + readySelector
+    // Apply app-level DOM theme attribute and zoom if configured
+    if (options.themeAttribute || zoom !== 1) {
+      try {
+        await page.evaluate(
+          ({ attr, zoomVal }: { attr?: ThemeAttributeConfig; zoomVal: number }) => {
+            if (attr) {
+              const el = attr.target === "body" ? document.body : document.documentElement;
+              el?.setAttribute(attr.attribute, attr.value);
+            }
+            if (zoomVal !== 1 && document.documentElement) {
+              (document.documentElement.style as any).zoom = String(zoomVal);
+            }
+          },
+          { attr: options.themeAttribute, zoomVal: zoom }
+        );
+      } catch {
+        warnings.push("Failed to apply themeAttribute or zoom on target document.");
+      }
+    }
+
+    // 6. Readiness handling: fonts, images, and readySelector
+    let fontsReady = true;
     if (waitForFonts) {
       try {
         await page.evaluate(async () => {
@@ -296,7 +443,54 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
           }
         });
       } catch {
-        // Document font readiness failures do not abort capture
+        fontsReady = false;
+        warnings.push("Document font readiness check did not complete cleanly.");
+      }
+    }
+
+    let imagesTotal = 0;
+    let imagesLoaded = 0;
+    let brokenImages: string[] = [];
+    if (waitForImages) {
+      const remainingForImages = Math.max(250, Math.min(5000, timeoutMs - (performance.now() - startTime)));
+      try {
+        const imgStats = await page.evaluate(async (maxWaitMs: number) => {
+          const imgs = Array.from(document.images);
+          if (imgs.length === 0) {
+            return { total: 0, loaded: 0, broken: [] as string[] };
+          }
+          await Promise.race([
+            Promise.all(
+              imgs.map((img) =>
+                img.complete
+                  ? Promise.resolve()
+                  : new Promise<void>((resolve) => {
+                      img.addEventListener("load", () => resolve(), { once: true });
+                      img.addEventListener("error", () => resolve(), { once: true });
+                    })
+              )
+            ),
+            new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+          ]);
+          const broken: string[] = [];
+          let loaded = 0;
+          for (const img of imgs) {
+            if (img.complete && img.naturalWidth > 0) {
+              loaded++;
+            } else {
+              broken.push(img.currentSrc || img.src || "<inline-img>");
+            }
+          }
+          return { total: imgs.length, loaded, broken };
+        }, remainingForImages);
+        imagesTotal = imgStats.total;
+        imagesLoaded = imgStats.loaded;
+        brokenImages = imgStats.broken;
+        if (brokenImages.length > 0) {
+          warnings.push(`${brokenImages.length} image(s) failed to load or remained incomplete.`);
+        }
+      } catch {
+        warnings.push("Image readiness check did not complete cleanly.");
       }
     }
 
@@ -325,11 +519,16 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
     const readyEndTime = performance.now();
     const readyAfterMs = Math.round(readyEndTime - navEndTime);
 
+    if (stabilizationMs > 0) {
+      await page.waitForTimeout(stabilizationMs);
+    }
+
     // 7. Capture screenshot (viewport, fullPage, selector, or section) with deterministic options
     const elapsedBeforeShot = performance.now() - startTime;
     const shotRemainingMs = Math.max(1, timeoutMs - elapsedBeforeShot);
     const captureType: CaptureType = options.captureType ?? "viewport";
     const targetSel = options.captureSelector?.trim();
+    let finalScrollY = typeof options.scrollY === "number" ? options.scrollY : 0;
 
     try {
       if (captureType === "selector" || (captureType === "section" && targetSel)) {
@@ -405,22 +604,65 @@ export async function captureUrl(options: CaptureOptions): Promise<CaptureResult
       };
     }
 
-    return {
+    const outputDimensions = readPngDimensions(resolvedOutPath, {
+      width: Math.round(options.viewport.width * deviceScaleFactor),
+      height: Math.round(options.viewport.height * deviceScaleFactor),
+    });
+
+    const readiness: CaptureReadinessInfo = {
+      status: fontsReady && brokenImages.length === 0 ? "ready" : "partial",
+      fontsReady,
+      imagesTotal,
+      imagesLoaded,
+      brokenImages,
+      readyAfterMs,
+      waitUntil,
+    };
+
+    const successResult: CaptureSuccess = {
       status: "captured",
       url: options.url,
+      ...(options.route ? { route: options.route } : {}),
+      captureType,
       outputPath: options.outputPath,
       viewport: {
         width: options.viewport.width,
         height: options.viewport.height,
       },
+      outputDimensions,
       deviceScaleFactor,
+      colorScheme,
+      colorSchemeSource: resolvedTheme.source,
+      zoom,
+      locale,
+      timezoneId,
+      scrollPosition: {
+        scrollY: finalScrollY,
+        ...(options.anchor ? { anchor: options.anchor } : {}),
+      },
       timestamp: new Date().toISOString(),
       consoleErrors,
       browserVersion,
       platform,
       readyAfterMs,
       waitUntil,
+      readiness,
+      assumptions,
+      warnings,
+      ...(options.metadataPath ? { metadataPath: options.metadataPath } : {}),
     };
+
+    if (options.metadataPath) {
+      try {
+        const resolvedMetaPath = path.resolve(options.metadataPath);
+        fs.mkdirSync(path.dirname(resolvedMetaPath), { recursive: true });
+        fs.writeFileSync(resolvedMetaPath, JSON.stringify(successResult, null, 2) + "\n", "utf8");
+      } catch {
+        warnings.push(`Failed to persist capture metadata to ${options.metadataPath}`);
+      }
+    }
+
+    return successResult;
   } catch (err: any) {
     const isTimeout =
       err?.name === "TimeoutError" ||

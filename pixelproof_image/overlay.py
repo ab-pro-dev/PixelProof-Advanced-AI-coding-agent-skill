@@ -20,7 +20,13 @@ from typing import Union
 import numpy as np
 from PIL import Image
 
-from pixelproof_image.compare import ImageLoadError, ImageSize, load_image
+from pixelproof_image.compare import (
+    ImageLoadError,
+    ImageSize,
+    is_minor_height_variation,
+    load_image,
+    resolve_compositing_background,
+)
 from pixelproof_image.hints import make_error
 
 
@@ -29,8 +35,10 @@ def _prepare_and_validate(
     actual_path: Union[str, os.PathLike],
     output_path: Union[str, os.PathLike],
     overwrite: bool,
+    background: Union[str, tuple[int, int, int], None] = "auto",
+    dimension_mode: str = "auto",
 ) -> tuple[dict | None, Path, np.ndarray | None, np.ndarray | None, ImageSize | None]:
-    """Validate paths, check overwrite, and load both images.
+    """Validate paths, check overwrite, and load/align both images.
 
     Returns (failure_dict, out_path, ref_arr, act_arr, size) where failure_dict
     is None on success.
@@ -49,7 +57,18 @@ def _prepare_and_validate(
         )
 
     try:
-        ref_arr, ref_size, _ = load_image(reference_path)
+        bg_rgb, _ = resolve_compositing_background(reference_path, actual_path, background)
+    except ValueError as e:
+        return (
+            {"status": "failed", "error": make_error("invalid_option", str(e))},
+            out_path,
+            None,
+            None,
+            None,
+        )
+
+    try:
+        ref_arr, ref_size, _ = load_image(reference_path, background=bg_rgb)
     except ImageLoadError as e:
         return (
             {"status": "failed", "error": make_error(e.code, e.message)},
@@ -60,7 +79,7 @@ def _prepare_and_validate(
         )
 
     try:
-        act_arr, act_size, _ = load_image(actual_path)
+        act_arr, act_size, _ = load_image(actual_path, background=bg_rgb)
     except ImageLoadError as e:
         return (
             {"status": "failed", "error": make_error(e.code, e.message)},
@@ -71,25 +90,38 @@ def _prepare_and_validate(
         )
 
     if ref_size != act_size:
-        return (
-            {
-                "status": "failed",
-                "error": make_error(
-                    "dimension_mismatch",
-                    (
-                        f"Image dimensions do not match: reference is "
-                        f"{ref_size.width}x{ref_size.height}, actual is "
-                        f"{act_size.width}x{act_size.height}"
-                    ),
-                ),
-                "referenceSize": {"width": ref_size.width, "height": ref_size.height},
-                "actualSize": {"width": act_size.width, "height": act_size.height},
-            },
-            out_path,
-            None,
-            None,
-            None,
+        can_overlap = (
+            dimension_mode == "overlap"
+            or (dimension_mode == "auto" and is_minor_height_variation(ref_size, act_size))
         )
+        if not can_overlap:
+            return (
+                {
+                    "status": "failed",
+                    "error": make_error(
+                        "dimension_mismatch",
+                        (
+                            f"Image dimensions do not match: reference is "
+                            f"{ref_size.width}x{ref_size.height}, actual is "
+                            f"{act_size.width}x{act_size.height}"
+                        ),
+                    ),
+                    "referenceSize": {"width": ref_size.width, "height": ref_size.height},
+                    "actualSize": {"width": act_size.width, "height": act_size.height},
+                },
+                out_path,
+                None,
+                None,
+                None,
+            )
+
+        canvas_w = max(ref_size.width, act_size.width)
+        canvas_h = max(ref_size.height, act_size.height)
+        padded_ref = np.full((canvas_h, canvas_w, 3), 255, dtype=np.uint8)
+        padded_act = np.full((canvas_h, canvas_w, 3), 0, dtype=np.uint8)
+        padded_ref[: ref_size.height, : ref_size.width, :] = ref_arr
+        padded_act[: act_size.height, : act_size.width, :] = act_arr
+        return None, out_path, padded_ref, padded_act, ImageSize(width=canvas_w, height=canvas_h)
 
     return None, out_path, ref_arr, act_arr, ref_size
 
@@ -99,24 +131,20 @@ def make_overlay(
     actual_path: Union[str, os.PathLike],
     output_path: Union[str, os.PathLike],
     overwrite: bool = False,
+    background: Union[str, tuple[int, int, int], None] = "auto",
+    dimension_mode: str = "auto",
 ) -> dict:
     """Create a 50/50 blend overlay of reference and actual images, saved as PNG.
 
-    Never resizes or crops. Fails on dimension mismatch without writing a file.
-
-    Args:
-        reference_path: Path to reference image.
-        actual_path: Path to actual image.
-        output_path: Path where the overlay PNG will be saved.
-        overwrite: Whether to overwrite existing output files.
-
-    Returns:
-        JSON-serializable result dict:
-        - Success: {"status": "written", "path": str, "width": int, "height": int}
-        - Failure: {"status": "failed", "error": {"code": str, "message": str}}
+    Never resizes or distorts. Fails on incompatible dimension mismatch without writing a file.
     """
     error, out_path, ref_arr, act_arr, size = _prepare_and_validate(
-        reference_path, actual_path, output_path, overwrite
+        reference_path,
+        actual_path,
+        output_path,
+        overwrite,
+        background=background,
+        dimension_mode=dimension_mode,
     )
     if error is not None:
         return error
@@ -145,26 +173,21 @@ def make_diff(
     output_path: Union[str, os.PathLike],
     overwrite: bool = False,
     tolerance: int = 0,
+    background: Union[str, tuple[int, int, int], None] = "auto",
+    dimension_mode: str = "auto",
 ) -> dict:
     """Generate a difference image highlighting pixel mismatches.
 
     Pixels differing in ANY channel are shown in solid red (255, 0, 0);
     identical pixels are shown as a dimmed (about 25% brightness) copy of reference.
-
-    Args:
-        reference_path: Path to reference image.
-        actual_path: Path to actual image.
-        output_path: Path where the diff PNG will be saved.
-        overwrite: Whether to overwrite existing output files.
-
-    Returns:
-        JSON-serializable result dict:
-        - Success: {"status": "written", "path": str, "width": int, "height": int,
-                    "differingPixels": int}
-        - Failure: {"status": "failed", "error": {"code": str, "message": str}}
     """
     error, out_path, ref_arr, act_arr, size = _prepare_and_validate(
-        reference_path, actual_path, output_path, overwrite
+        reference_path,
+        actual_path,
+        output_path,
+        overwrite,
+        background=background,
+        dimension_mode=dimension_mode,
     )
     if error is not None:
         return error
@@ -204,25 +227,21 @@ def make_side_by_side(
     actual_path: Union[str, os.PathLike],
     output_path: Union[str, os.PathLike],
     overwrite: bool = False,
+    background: Union[str, tuple[int, int, int], None] = "auto",
+    dimension_mode: str = "auto",
 ) -> dict:
     """Create a side-by-side comparison image: reference on left, actual on right.
 
     Includes a 10px neutral gray (128, 128, 128) separator between them.
     Output dimensions: width = 2 * W + 10, height = H.
-
-    Args:
-        reference_path: Path to reference image.
-        actual_path: Path to actual image.
-        output_path: Path where the side-by-side PNG will be saved.
-        overwrite: Whether to overwrite existing output files.
-
-    Returns:
-        JSON-serializable result dict:
-        - Success: {"status": "written", "path": str, "width": int, "height": int}
-        - Failure: {"status": "failed", "error": {"code": str, "message": str}}
     """
     error, out_path, ref_arr, act_arr, size = _prepare_and_validate(
-        reference_path, actual_path, output_path, overwrite
+        reference_path,
+        actual_path,
+        output_path,
+        overwrite,
+        background=background,
+        dimension_mode=dimension_mode,
     )
     if error is not None:
         return error

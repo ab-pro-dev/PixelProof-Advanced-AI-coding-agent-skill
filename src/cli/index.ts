@@ -376,6 +376,8 @@ const COMPARE_OPTIONS = {
   weights: { type: "string" },
   tolerance: { type: "string" },
   ssim: { type: "boolean" },
+  background: { type: "string" },
+  "dimension-mode": { type: "string" },
   python: { type: "string" },
 } as const;
 
@@ -392,6 +394,8 @@ async function runCompare(args: string[]): Promise<void> {
     weights?: string;
     tolerance?: string;
     ssim?: boolean;
+    background?: string;
+    "dimension-mode"?: string;
     python?: string;
   };
   let positionals: string[];
@@ -458,6 +462,12 @@ async function runCompare(args: string[]): Promise<void> {
   }
   if (values.ssim) {
     cliArgs.push("--ssim");
+  }
+  if (values.background) {
+    cliArgs.push("--background", values.background);
+  }
+  if (values["dimension-mode"]) {
+    cliArgs.push("--dimension-mode", values["dimension-mode"]);
   }
 
   const res = await runPythonCli(cliArgs, {
@@ -549,6 +559,8 @@ const ITERATE_OPTIONS = {
   regions: { type: "boolean" },
   tolerance: { type: "string" },
   ssim: { type: "boolean" },
+  background: { type: "string" },
+  "dimension-mode": { type: "string" },
   python: { type: "string" },
 } as const;
 
@@ -563,6 +575,8 @@ async function runIterate(args: string[]): Promise<void> {
     regions?: boolean;
     tolerance?: string;
     ssim?: boolean;
+    background?: string;
+    "dimension-mode"?: string;
     python?: string;
   };
   let positionals: string[];
@@ -620,6 +634,12 @@ async function runIterate(args: string[]): Promise<void> {
   }
   if (values.ssim) {
     cliArgs.push("--ssim");
+  }
+  if (values.background) {
+    cliArgs.push("--background", values.background);
+  }
+  if (values["dimension-mode"]) {
+    cliArgs.push("--dimension-mode", values["dimension-mode"]);
   }
 
   const res = await runPythonCli(cliArgs, {
@@ -753,6 +773,10 @@ const CAPTURE_OPTIONS = {
   overwrite: { type: "boolean" },
   "ready-selector": { type: "string" },
   "wait-until": { type: "string" },
+  "color-scheme": { type: "string" },
+  locale: { type: "string" },
+  zoom: { type: "string" },
+  "stabilization-ms": { type: "string" },
   python: { type: "string" },
 } as const;
 
@@ -766,6 +790,10 @@ async function runCapture(args: string[]): Promise<void> {
     "ready-selector"?: string;
     "wait-until"?: string;
     "timeout-ms"?: string;
+    "color-scheme"?: string;
+    locale?: string;
+    zoom?: string;
+    "stabilization-ms"?: string;
     python?: string;
   };
   let positionals: string[];
@@ -806,6 +834,23 @@ async function runCapture(args: string[]): Promise<void> {
   }
 
   const timeoutMs = positiveFlag(values["timeout-ms"], config.browser.timeoutMs);
+  const colorScheme = values["color-scheme"] as "light" | "dark" | "auto" | "no-preference" | undefined;
+  if (colorScheme && !["light", "dark", "auto", "no-preference"].includes(colorScheme)) {
+    printUsageError(`Invalid --color-scheme '${colorScheme}'. Allowed: light, dark, auto, no-preference.`);
+  }
+  const zoomVal = values.zoom !== undefined ? Number(values.zoom) : undefined;
+  if (zoomVal !== undefined && (!Number.isFinite(zoomVal) || zoomVal <= 0)) {
+    printUsageError(`Invalid --zoom value '${values.zoom}'. Must be a positive number.`);
+  }
+  const stabilizationMs =
+    values["stabilization-ms"] !== undefined ? Number(values["stabilization-ms"]) : undefined;
+  if (
+    stabilizationMs !== undefined &&
+    (!Number.isInteger(stabilizationMs) || stabilizationMs < 0 || stabilizationMs > 5000)
+  ) {
+    printUsageError(`Invalid --stabilization-ms '${values["stabilization-ms"]}'. Expected 0..5000.`);
+  }
+
   try {
     const result = await captureFromManifest({
       manifestPath: values.manifest,
@@ -815,6 +860,10 @@ async function runCapture(args: string[]): Promise<void> {
       readySelector: values["ready-selector"],
       waitUntil: (values["wait-until"] as WaitUntilStrategy | undefined) ?? config.browser.waitUntil,
       timeoutMs,
+      colorScheme,
+      locale: values.locale,
+      zoom: zoomVal,
+      stabilizationMs,
       pythonCommand: values.python,
     });
 
@@ -932,6 +981,9 @@ Usage:
 
 Options:
   --dir <path>             Target project directory (default: .)
+  --mode <mode>            Operating mode: adaptive (default), guided, or verification-only
+  --complexity <level>     Hint for greenfield complexity: simple, moderate, or complex
+  --interactive            Keep interactive questionnaire open even when partial decisions are passed
   --accept-recommended     Approve all context-aware recommended options non-interactively
   --approve                Approve current/merged decisions and generate implementation-plan.md
   --approve-changes        Approve framework, language, or styling changes in an existing project
@@ -951,6 +1003,9 @@ function runBuildCommand(args: string[]): void {
       args,
       options: {
         dir: { type: "string" },
+        mode: { type: "string" },
+        complexity: { type: "string" },
+        interactive: { type: "boolean" },
         "accept-recommended": { type: "boolean" },
         approve: { type: "boolean" },
         "approve-changes": { type: "boolean" },
@@ -969,6 +1024,15 @@ function runBuildCommand(args: string[]): void {
 
   if (parsed.values.help) {
     printBuildHelp();
+  }
+
+  const mode = parsed.values.mode as "adaptive" | "guided" | "verification-only" | undefined;
+  if (mode && !["adaptive", "guided", "verification-only"].includes(mode)) {
+    printUsageError(`Invalid --mode '${mode}'. Expected adaptive, guided, or verification-only.`);
+  }
+  const complexity = parsed.values.complexity as "simple" | "moderate" | "complex" | undefined;
+  if (complexity && !["simple", "moderate", "complex"].includes(complexity)) {
+    printUsageError(`Invalid --complexity '${complexity}'. Expected simple, moderate, or complex.`);
   }
 
   let decisions: Record<string, any> | undefined;
@@ -992,6 +1056,9 @@ function runBuildCommand(args: string[]): void {
 
   const { exitCode, result } = prepareBuildSession({
     dir: parsed.values.dir,
+    mode,
+    complexity,
+    interactive: parsed.values.interactive,
     acceptRecommended: Boolean(parsed.values["accept-recommended"]),
     approve: Boolean(parsed.values.approve),
     approveChanges: Boolean(parsed.values["approve-changes"]),
@@ -1092,6 +1159,11 @@ Options:
   --no-regions                 Disable top 4x4 region defect coordinates
   --tolerance <n>              Max RGB channel tolerance per pixel (0-255, default: 0)
   --ssim                       Include Structural Similarity Index (SSIM) in metrics
+  --color-scheme <mode>        Browser color scheme: auto (default), light, dark, no-preference
+  --locale <bcp47>             Browser locale (default: en-US)
+  --zoom <factor>              Browser CSS zoom factor (default: 1)
+  --background <color>         Compositing background: auto (default), white, black, #RRGGBB
+  --dimension-mode <mode>      Dimension comparison: auto (default), strict, overlap
   --python <cmd>               Python executable command or path (default: python)
   --help, -h                   Show help for check command
 `);
@@ -1111,6 +1183,11 @@ async function runCheckCommand(args: string[]): Promise<void> {
     regions?: boolean;
     tolerance?: string;
     ssim?: boolean;
+    "color-scheme"?: string;
+    locale?: string;
+    zoom?: string;
+    background?: string;
+    "dimension-mode"?: string;
     python?: string;
     help?: boolean;
   };
@@ -1129,6 +1206,11 @@ async function runCheckCommand(args: string[]): Promise<void> {
         regions: { type: "boolean", default: true },
         tolerance: { type: "string" },
         ssim: { type: "boolean" },
+        "color-scheme": { type: "string" },
+        locale: { type: "string" },
+        zoom: { type: "string" },
+        background: { type: "string" },
+        "dimension-mode": { type: "string" },
         python: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
@@ -1175,6 +1257,11 @@ async function runCheckCommand(args: string[]): Promise<void> {
     regions: values.regions ?? true,
     tolerance: toleranceVal,
     ssim: Boolean(values.ssim),
+    colorScheme: values["color-scheme"] as any,
+    locale: values.locale,
+    zoom: values.zoom !== undefined ? Number(values.zoom) : undefined,
+    background: values.background,
+    dimensionMode: values["dimension-mode"] as any,
     pythonCommand: values.python,
   });
 

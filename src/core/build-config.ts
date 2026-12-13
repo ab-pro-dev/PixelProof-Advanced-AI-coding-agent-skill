@@ -9,6 +9,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { makeError } from "./hints.js";
 
+export type OperatingMode = "adaptive" | "guided" | "verification-only";
+
 export interface AccuracyTargets {
   maxDifferingPixelsPct: number;
   maxIterations: number;
@@ -37,6 +39,7 @@ export interface BuildConfigDocument {
   version: 1;
   approved: boolean;
   approvedAt?: string;
+  operatingMode?: OperatingMode;
   mode: "existing_project" | "greenfield";
   detected: {
     framework: string | null;
@@ -69,6 +72,9 @@ export interface BuildQuestion {
 
 export interface BuildSessionOptions {
   dir?: string;
+  mode?: OperatingMode;
+  complexity?: "simple" | "moderate" | "complex";
+  interactive?: boolean;
   acceptRecommended?: boolean;
   approve?: boolean;
   approveChanges?: boolean;
@@ -234,10 +240,18 @@ export function inspectBuildContext(directory = "."): {
 }
 
 export function recommendBuildDecisions(
-  ctx: ReturnType<typeof inspectBuildContext>
+  ctx: ReturnType<typeof inspectBuildContext>,
+  options: { complexity?: "simple" | "moderate" | "complex"; decisions?: Partial<BuildDecisions> } = {}
 ): BuildDecisions {
   const { detected, mode, hasMobileRefs, hasTallRefs, hasSections } = ctx;
   const routeCount = detected.routes.length;
+  const explicitFramework = options.decisions?.framework;
+  const requestedInteractions = options.decisions?.interactions;
+  const hasRichInteractivity =
+    requestedInteractions === "interactive-forms-and-state" ||
+    requestedInteractions === "rich-client-app" ||
+    options.complexity === "moderate" ||
+    options.complexity === "complex";
 
   let framework = detected.framework;
   let buildTool = detected.buildTool;
@@ -249,20 +263,55 @@ export function recommendBuildDecisions(
   let routingStrategy = "single-page";
 
   if (mode === "greenfield") {
-    if (routeCount <= 1 && !hasMobileRefs && !hasTallRefs && !hasSections) {
-      framework = "html-css";
-      buildTool = "none";
-      language = "javascript";
-      styling = "vanilla-css";
-      componentStrategy = "semantic-html";
-      routingStrategy = "single-page";
-    } else if (routeCount >= 5) {
+    if (explicitFramework) {
+      framework = explicitFramework;
+      buildTool =
+        explicitFramework === "next"
+          ? "next"
+          : explicitFramework === "astro"
+            ? "astro"
+            : explicitFramework === "html-css"
+              ? "none"
+              : "vite";
+      language = explicitFramework === "html-css" ? "javascript" : "typescript";
+      styling = explicitFramework === "html-css" ? "vanilla-css" : "tailwind";
+      componentStrategy =
+        explicitFramework === "next"
+          ? "shadcn-ui"
+          : explicitFramework === "html-css"
+            ? "semantic-html"
+            : "custom-components";
+      routingStrategy =
+        explicitFramework === "next"
+          ? "app-router"
+          : explicitFramework === "astro"
+            ? "file-based"
+            : routeCount > 1
+              ? "react-router"
+              : "single-page";
+    } else if (
+      options.complexity === "complex" ||
+      (routeCount >= 5 && options.complexity !== "simple")
+    ) {
       framework = "next";
       buildTool = "next";
       language = "typescript";
       styling = "tailwind";
       componentStrategy = "shadcn-ui";
       routingStrategy = "app-router";
+    } else if (
+      routeCount <= 1 &&
+      !hasMobileRefs &&
+      !hasTallRefs &&
+      !hasSections &&
+      !hasRichInteractivity
+    ) {
+      framework = "html-css";
+      buildTool = "none";
+      language = "javascript";
+      styling = "vanilla-css";
+      componentStrategy = "semantic-html";
+      routingStrategy = "single-page";
     } else {
       framework = "vite-react";
       buildTool = "vite";
@@ -421,7 +470,7 @@ export function generateImplementationPlan(
 ${routeLines}
 
 ## Execution Steps
-1. Inspect \`design-spec.md\` (if present) and any \`.pixelproof/slices/\` strips before coding.
+1. Inspect the original reference screenshots and any \`.pixelproof/slices/\` strips directly as primary visual evidence; use \`design-spec.md\` (if present) as supporting evidence.
 2. Implement shared layout shell, typography, and theme tokens using \`${decisions.styling}\`.
 3. Implement each registered route and section without altering existing project conventions.
 4. Connect to the owner-started local dev server and verify via \`pixelproof check --manifest references.json --out .pixelproof\`.
@@ -437,7 +486,12 @@ export function prepareBuildSession(options: BuildSessionOptions = {}): {
   const planPath = path.join(ctx.projectDir, ".pixelproof", "implementation-plan.md");
 
   const baseConfig: BuildConfigDocument | null = options.reset ? null : ctx.existingBuildConfig;
-  const recommended = recommendBuildDecisions(ctx);
+  const operatingMode: OperatingMode =
+    options.mode ?? baseConfig?.operatingMode ?? "adaptive";
+  const recommended = recommendBuildDecisions(ctx, {
+    complexity: options.complexity,
+    decisions: options.decisions,
+  });
 
   const mergedDecisions: BuildDecisions = {
     ...(baseConfig?.decisions ?? recommended),
@@ -479,15 +533,27 @@ export function prepareBuildSession(options: BuildSessionOptions = {}): {
     }
   }
 
+  const hasExplicitStackChoice = Boolean(
+    options.decisions?.framework || options.decisions?.language || options.decisions?.styling
+  );
   const shouldApprove = Boolean(
-    options.acceptRecommended ||
+    operatingMode === "verification-only" ||
+      options.acceptRecommended ||
       options.approve ||
       options.nonInteractive ||
+      (operatingMode === "adaptive" && (hasExplicitStackChoice || options.interactive === false)) ||
       (baseConfig?.approved && Object.keys(options.edit ?? {}).length > 0)
   );
 
-  // If already approved and no edits/reset requested, resume directly without repeating questions
-  if (baseConfig?.approved && !options.reset && !options.edit && !options.decisions && !options.acceptRecommended) {
+  // If already approved and no edits/reset/mode-change requested, resume directly without repeating questions
+  if (
+    baseConfig?.approved &&
+    !options.reset &&
+    !options.edit &&
+    !options.decisions &&
+    !options.acceptRecommended &&
+    (!options.mode || options.mode === baseConfig.operatingMode)
+  ) {
     return {
       exitCode: 0,
       result: {
@@ -495,6 +561,8 @@ export function prepareBuildSession(options: BuildSessionOptions = {}): {
         resumed: true,
         approved: true,
         canGenerateCode: true,
+        operatingMode,
+        verificationOnly: operatingMode === "verification-only",
         buildConfigPath,
         planPath,
         config: baseConfig,
@@ -502,11 +570,10 @@ export function prepareBuildSession(options: BuildSessionOptions = {}): {
     };
   }
 
-  const pendingQuestions = buildConfigQuestions(
-    ctx,
-    mergedDecisions,
-    Array.from(completedSteps)
-  );
+  const pendingQuestions =
+    operatingMode === "verification-only"
+      ? []
+      : buildConfigQuestions(ctx, mergedDecisions, Array.from(completedSteps));
   const numberedPromptText = pendingQuestions
     .map(
       (q, i) =>
@@ -522,6 +589,7 @@ export function prepareBuildSession(options: BuildSessionOptions = {}): {
         status: "needs_approval",
         approved: false,
         canGenerateCode: false,
+        operatingMode,
         mode: ctx.mode,
         detected: ctx.detected,
         recommendedDecisions: mergedDecisions,
@@ -537,6 +605,7 @@ export function prepareBuildSession(options: BuildSessionOptions = {}): {
     version: 1,
     approved: true,
     approvedAt: new Date().toISOString(),
+    operatingMode,
     mode: ctx.mode,
     detected: ctx.detected,
     decisions: mergedDecisions,
@@ -561,6 +630,8 @@ export function prepareBuildSession(options: BuildSessionOptions = {}): {
       resumed: Boolean(baseConfig),
       approved: true,
       canGenerateCode: true,
+      operatingMode,
+      verificationOnly: operatingMode === "verification-only",
       buildConfigPath,
       planPath,
       config: configDoc,

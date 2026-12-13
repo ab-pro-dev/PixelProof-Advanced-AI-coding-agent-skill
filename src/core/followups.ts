@@ -290,6 +290,16 @@ export function evaluateProjectFollowUps(
   const hasDesignSpec = fs.existsSync(path.join(projectDir, "design-spec.md"));
   const hasImplementation = detectHasImplementation(projectDir);
   const iterInfo = readLatestIterationState(projectDir);
+  let operatingMode: string | null = null;
+  const buildConfigPath = path.join(projectDir, ".pixelproof", "build-config.json");
+  if (fs.existsSync(buildConfigPath)) {
+    try {
+      const bc = JSON.parse(fs.readFileSync(buildConfigPath, "utf8"));
+      if (typeof bc?.operatingMode === "string") operatingMode = bc.operatingMode;
+    } catch {
+      // ignore invalid build-config.json
+    }
+  }
 
   let projectState: ProjectLifecycleState;
   if (refs.length === 0) {
@@ -315,15 +325,22 @@ export function evaluateProjectFollowUps(
   }
 
   if (projectState === "references_ready") {
-    if (!hasDesignSpec) pushUnique("analyze_design");
-    else pushUnique("review_design_spec");
-    pushUnique("review_references");
-    pushUnique("build_website");
-    pushUnique("inspect_project");
+    if (operatingMode !== "verification-only") {
+      if (!hasDesignSpec) pushUnique("analyze_design");
+      else pushUnique("review_design_spec");
+      pushUnique("review_references");
+      pushUnique("build_website");
+      pushUnique("inspect_project");
+    } else {
+      pushUnique("verify_implementation");
+      pushUnique("review_references");
+    }
   } else if (projectState === "implemented_unverified") {
     pushUnique("verify_implementation");
-    if (!hasDesignSpec) pushUnique("analyze_design");
-    else pushUnique("review_design_spec");
+    if (operatingMode !== "verification-only") {
+      if (!hasDesignSpec) pushUnique("analyze_design");
+      else pushUnique("review_design_spec");
+    }
     pushUnique("inspect_project");
     pushUnique("review_references");
   } else if (projectState === "needs_refinement") {

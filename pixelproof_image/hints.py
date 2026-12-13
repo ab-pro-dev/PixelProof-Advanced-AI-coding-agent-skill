@@ -13,7 +13,7 @@ HINTS: dict[str, str] = {
     "artifact_error": "Ensure the destination output directory is writable and adequate disk space is available.",
     "base_url_missing": "Provide --base-url on the command line or configure project.baseUrl in references.json.",
     "compare_unavailable": "Ensure Python 3.12+ and pixelproof_image are installed and accessible on PATH.",
-    "dimension_mismatch": "Ensure the rendered screenshot dimensions match the reference image dimensions exactly.",
+    "dimension_mismatch": "Ensure rendered dimensions match the reference, or pass --dimension-mode overlap for compatible full-page height differences.",
     "discover_unavailable": "Ensure Python 3.12+ and pixelproof_image are installed and accessible on PATH.",
     "duplicate_id": "Assign a unique 'id' to each reference entry in the manifest.",
     "empty_references": "Add at least one reference object to the 'references' array in references.json.",

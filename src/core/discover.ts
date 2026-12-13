@@ -206,25 +206,48 @@ export async function validateDevServerCandidate(
 
 export async function findActiveLocalhostUrl(
   hints?: ProjectIdentityHints
-): Promise<{ url: string | null; rejectedPorts: Array<{ baseUrl: string; reason: string }> }> {
+): Promise<{
+  url: string | null;
+  ambiguous?: boolean;
+  candidates?: string[];
+  rejectedPorts: Array<{ baseUrl: string; reason: string }>;
+}> {
   const probes = await Promise.all(
     COMMON_DEV_PORTS.map(async (port) => ({ port, open: await isPortListening(port) }))
   );
   const openPorts = probes.filter((p) => p.open);
   const rejectedPorts: Array<{ baseUrl: string; reason: string }> = [];
+  const validCandidates: string[] = [];
 
   for (const p of openPorts) {
     const candidate = `http://127.0.0.1:${p.port}`;
     if (!hints || (!hints.expectedTitle && !hints.expectedMarker && !hints.framework)) {
-      return { url: candidate, rejectedPorts };
+      const httpProbe = await fetchLocalHttpProbe(candidate);
+      if (httpProbe.ok) {
+        validCandidates.push(candidate);
+      } else {
+        rejectedPorts.push({
+          baseUrl: candidate,
+          reason: `Port ${p.port} did not respond with healthy HTTP status (${httpProbe.statusCode || "unreachable"})`,
+        });
+      }
+      continue;
     }
     const check = await validateDevServerCandidate(candidate, hints);
     if (check.valid) {
-      return { url: candidate, rejectedPorts };
+      validCandidates.push(candidate);
+    } else {
+      rejectedPorts.push({ baseUrl: candidate, reason: check.reason ?? "Unrelated application" });
     }
-    rejectedPorts.push({ baseUrl: candidate, reason: check.reason ?? "Unrelated application" });
   }
-  return { url: null, rejectedPorts };
+
+  if (validCandidates.length === 1) {
+    return { url: validCandidates[0], candidates: validCandidates, rejectedPorts };
+  }
+  if (validCandidates.length > 1) {
+    return { url: null, ambiguous: true, candidates: validCandidates, rejectedPorts };
+  }
+  return { url: null, candidates: [], rejectedPorts };
 }
 
 export async function resolveEffectiveBaseUrl(
@@ -232,7 +255,8 @@ export async function resolveEffectiveBaseUrl(
   explicitBaseUrl?: string
 ): Promise<{
   baseUrl?: string;
-  source: "flag" | "manifest" | "active_port" | "rejected" | "missing";
+  source: "flag" | "manifest" | "active_port" | "ambiguous" | "rejected" | "missing";
+  candidates?: string[];
   rejectedPorts?: Array<{ baseUrl: string; reason: string }>;
 }> {
   if (typeof explicitBaseUrl === "string" && explicitBaseUrl.trim().length > 0) {
@@ -259,6 +283,14 @@ export async function resolveEffectiveBaseUrl(
     if (active.url) {
       return { baseUrl: active.url, source: "active_port", rejectedPorts: active.rejectedPorts };
     }
+    if (active.ambiguous) {
+      return {
+        baseUrl: undefined,
+        source: "ambiguous",
+        candidates: active.candidates,
+        rejectedPorts: active.rejectedPorts,
+      };
+    }
     return active.rejectedPorts.length > 0
       ? { baseUrl: undefined, source: "rejected", rejectedPorts: active.rejectedPorts }
       : { baseUrl: undefined, source: "missing" };
@@ -277,6 +309,14 @@ export async function resolveEffectiveBaseUrl(
       const active = await findActiveLocalhostUrl(hints);
       if (active.url) {
         return { baseUrl: active.url, source: "active_port", rejectedPorts: active.rejectedPorts };
+      }
+      if (active.ambiguous) {
+        return {
+          baseUrl: undefined,
+          source: "ambiguous",
+          candidates: active.candidates,
+          rejectedPorts: active.rejectedPorts,
+        };
       }
       if (active.rejectedPorts.length > 0) {
         return { baseUrl: undefined, source: "rejected", rejectedPorts: active.rejectedPorts };

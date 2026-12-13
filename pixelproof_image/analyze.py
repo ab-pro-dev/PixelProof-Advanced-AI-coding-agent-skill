@@ -23,17 +23,32 @@ def _luminance(rgb: tuple[int, int, int] | np.ndarray) -> float:
 
 
 def _extract_palette(rgb_arr: np.ndarray, max_colors: int = 6) -> list[dict[str, Any]]:
-    pil_img = Image.fromarray(rgb_arr)
-    w, h = pil_img.size
-    scale = min(1.0, 160.0 / max(1, max(w, h)))
-    small = pil_img.resize(
-        (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
-        Image.Resampling.NEAREST,
-    )
-    quantized = small.quantize(colors=max(2, min(16, max_colors * 2)), method=Image.Quantize.MEDIANCUT)
+    """Extract dominant and accent colors using stratified multi-band sampling."""
+    h, w, _ = rgb_arr.shape
+    num_bands = min(12, max(1, h // 120))
+    band_h = max(1, h // num_bands)
+    row_step = max(1, h // 400)
+    col_step = max(1, w // 240)
+
+    sampled_chunks: list[np.ndarray] = []
+    for b in range(num_bands):
+        y0 = b * band_h
+        y1 = h if b == num_bands - 1 else (b + 1) * band_h
+        chunk = rgb_arr[y0:y1:row_step, ::col_step, :]
+        if chunk.size > 0:
+            sampled_chunks.append(chunk.reshape(-1, 3))
+
+    sampled_flat = np.concatenate(sampled_chunks, axis=0) if sampled_chunks else rgb_arr.reshape(-1, 3)
+    sample_w = min(240, max(1, len(sampled_flat)))
+    sample_h = max(1, (len(sampled_flat) + sample_w - 1) // sample_w)
+    padded = np.zeros((sample_w * sample_h, 3), dtype=np.uint8)
+    padded[: len(sampled_flat)] = sampled_flat
+    sample_img = Image.fromarray(padded.reshape(sample_h, sample_w, 3))
+
+    quantized = sample_img.quantize(colors=max(2, min(24, max_colors * 3)), method=Image.Quantize.MEDIANCUT)
     palette = quantized.getpalette() or []
     counts = quantized.getcolors(maxcolors=256) or []
-    total_px = small.size[0] * small.size[1]
+    total_px = sample_img.size[0] * sample_img.size[1]
 
     swatches: list[dict[str, Any]] = []
     seen_hex: set[str] = set()
@@ -57,19 +72,27 @@ def _extract_palette(rgb_arr: np.ndarray, max_colors: int = 6) -> list[dict[str,
 
 
 def _detect_horizontal_bands(rgb_arr: np.ndarray) -> list[dict[str, Any]]:
-    """Detect major horizontal background/section transitions along the Y-axis."""
+    """Detect major horizontal section transitions using row median and foreground occupancy."""
     height, width, _ = rgb_arr.shape
     if height < 1 or width < 1:
         return []
 
-    row_medians = np.median(rgb_arr.astype(np.float64), axis=1)  # (H, 3)
+    col_step = max(1, width // 320)
+    arr_f = rgb_arr[:, ::col_step, :].astype(np.float32)
+    row_medians = np.median(arr_f, axis=1)  # (H, 3)
+    # Also compute per-row foreground fraction vs global median background so multi-column cards are detected
+    global_bg = np.median(row_medians, axis=0)
+    row_fg_frac = np.mean(np.max(np.abs(arr_f - global_bg), axis=-1) > 22.0, axis=1)
+
     bands: list[dict[str, Any]] = []
     start_y = 0
     ref_color = row_medians[0]
+    ref_fg = float(row_fg_frac[0])
 
     for y in range(1, height):
-        dist = float(np.max(np.abs(row_medians[y] - ref_color)))
-        if dist > 18.0:
+        color_dist = float(np.max(np.abs(row_medians[y] - ref_color)))
+        fg_dist = abs(float(row_fg_frac[y]) - ref_fg)
+        if color_dist > 18.0 or fg_dist > 0.22:
             band_h = y - start_y
             if band_h >= max(8, int(height * 0.03)):
                 rgb_int = tuple(int(round(v)) for v in ref_color)
@@ -80,6 +103,7 @@ def _detect_horizontal_bands(rgb_arr: np.ndarray) -> list[dict[str, Any]]:
                 })
                 start_y = y
                 ref_color = row_medians[y]
+                ref_fg = float(row_fg_frac[y])
 
     # Final band
     final_h = height - start_y
@@ -120,10 +144,11 @@ def analyze_image(image_path: Union[str, os.PathLike]) -> dict[str, Any]:
     edge_samples = np.concatenate(
         [left_strip.reshape(-1, 3), right_strip.reshape(-1, 3), bottom_strip.reshape(-1, 3)],
         axis=0,
-    )
-    unique_colors, counts = np.unique(edge_samples, axis=0, return_counts=True)
-    bg_rgb_arr = unique_colors[int(np.argmax(counts))]
-    bg_rgb = (int(bg_rgb_arr[0]), int(bg_rgb_arr[1]), int(bg_rgb_arr[2]))
+    ).astype(np.uint32)
+    packed = (edge_samples[:, 0] << 16) | (edge_samples[:, 1] << 8) | edge_samples[:, 2]
+    unique_packed, counts = np.unique(packed, return_counts=True)
+    best_packed = int(unique_packed[int(np.argmax(counts))])
+    bg_rgb = ((best_packed >> 16) & 0xFF, (best_packed >> 8) & 0xFF, best_packed & 0xFF)
 
     palette = _extract_palette(rgb_arr)
     bands = _detect_horizontal_bands(rgb_arr)

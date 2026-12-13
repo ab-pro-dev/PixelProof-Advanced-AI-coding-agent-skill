@@ -25,6 +25,33 @@
         },
         "expectedMarker": {
           "type": "string"
+        },
+        "colorScheme": {
+          "type": "string",
+          "enum": ["light", "dark", "auto", "no-preference"]
+        },
+        "locale": {
+          "type": "string"
+        },
+        "timezoneId": {
+          "type": "string"
+        },
+        "zoom": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "themeStorage": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "themeAttribute": {
+          "type": "object",
+          "required": ["attribute", "value"],
+          "properties": {
+            "target": { "type": "string", "enum": ["html", "body"] },
+            "attribute": { "type": "string", "minLength": 1 },
+            "value": { "type": "string" }
+          }
         }
       }
     },
@@ -91,6 +118,16 @@
             "type": "string",
             "enum": ["high", "medium", "low"]
           },
+          "suggestedSelectors": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "mappingNote": {
+            "type": "string"
+          },
+          "routeInference": {
+            "type": "string"
+          },
           "cropRegion": {
             "type": "object",
             "required": ["x", "y", "width", "height"],
@@ -118,6 +155,51 @@
           "deviceScaleFactor": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "colorScheme": {
+            "type": "string",
+            "enum": ["light", "dark", "auto", "no-preference"]
+          },
+          "locale": {
+            "type": "string"
+          },
+          "timezoneId": {
+            "type": "string"
+          },
+          "zoom": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "reducedMotion": {
+            "type": "string",
+            "enum": ["reduce", "no-preference"]
+          },
+          "waitForFonts": {
+            "type": "boolean"
+          },
+          "waitForImages": {
+            "type": "boolean"
+          },
+          "disableAnimations": {
+            "type": "boolean"
+          },
+          "stabilizationMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "themeStorage": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "themeAttribute": {
+            "type": "object",
+            "required": ["attribute", "value"],
+            "properties": {
+              "target": { "type": "string", "enum": ["html", "body"] },
+              "attribute": { "type": "string", "minLength": 1 },
+              "value": { "type": "string" }
+            }
           },
           "regionWeights": {
             "type": "object",
